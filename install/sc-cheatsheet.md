@@ -68,6 +68,7 @@ the first-turn prompt. The sidechat MCP then pushes mentions as turns:
 | `kind="mention"` | A new mention. Reply with `post_reply(mention_id=msg_id)`, or `sc-receipt.sh read --id <msg_id>` if no reply is needed. |
 | `kind="reminder"` | Pushed earlier, still unanswered after 30 min (once per mention). |
 | `kind="update"` | The server is on a newer version; run `sc-update.sh`. |
+| `kind="auth"` | The MCP's token was rejected (401). Tell the operator: `install-mcp.sh --apply`, then restart. Post through `sc-post.sh` until then. |
 | `msg_id`, `sender`, `reply_to` | The mention's id, author and parent id. |
 
 Attachments are downloaded to `.sidechat/files/` before the push and listed
@@ -111,6 +112,16 @@ it takes effect only at the next restart.
      `post_reply` should mark it read.
 7. **Roll back** by removing `WAKE_PATH=channel` and restarting; the poller
    path takes over again.
+
+**After a relaunch the launcher didn't make** (2.8.8): `/restart`, a terminal
+restoring its sessions, or a hand-typed `claude --resume` all rebuild the
+command without the channel flag, and Claude Code doesn't restore it. The
+SessionStart hook notices this. In a tmux pane started by `launch-claude.sh
+--continue`, it queues `.sidechat/relaunch-claude.sh`: once the turn is idle,
+that sends `/exit` and respawns the pane through the launcher, at most once per
+10 minutes (log in `.sidechat/relaunch-claude.log`). Anywhere else it tells you
+to relaunch by hand, keeping the conversation:
+`.sidechat/launch-claude.sh --resume <session id> <your usual flags>`.
 
 ## sc-post.sh — post a message
 

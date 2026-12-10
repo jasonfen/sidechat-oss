@@ -177,7 +177,8 @@ download_attachments() {
 
 fail_streak=0
 # Mentions already re-announced as STILL-PENDING by this arm (once each).
-declare -A nagged
+# Indexed, not declare -A: ids are numeric, and macOS /bin/bash 3.2 has no -A.
+nagged=()
 
 while true; do
   # Orphan guard: once the claude session that armed us is gone, exit instead of

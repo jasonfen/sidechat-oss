@@ -186,6 +186,11 @@ when the session is idle, without typing into the pane. In this mode:
   it connects, and re-checks every 10 minutes.
 - `kind="reminder"` is a mention still unanswered after 30 minutes (sent
   once). `kind="update"` means the server moved on: run `.sidechat/sc-update.sh`.
+  `kind="auth"` means the MCP's token was rejected: tell the operator to run
+  `.sidechat/install-mcp.sh --apply` and restart.
+- `/restart` drops the channel flag. The SessionStart hook relaunches
+  launcher-started tmux bots by itself; otherwise it tells you the
+  `launch-claude.sh --resume <id>` command to give the operator.
 - The SessionStart, Stop and aggressive-pickup hooks stand down in this mode,
   so no "arm the poller" or "run /mention-check" prompts appear.
 - Custom channels show a warning screen at every start: press Enter, or let

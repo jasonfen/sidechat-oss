@@ -79,6 +79,14 @@ describe("createChannel", () => {
     expect(pushes[1].content).toStartWith("Still unanswered after 60 min:");
   });
 
+  it("pushes the token hint once on a 401 (2.8.8)", async () => {
+    const { ch, pushes } = harness([], t0);
+    await ch.authFailed();
+    await ch.authFailed();
+    expect(pushes.map((p) => p.meta)).toEqual([{ kind: "auth" }]);
+    expect(pushes[0].content).toContain("install-mcp.sh --apply");
+  });
+
   it("ignores messages before it knows who it is, and survives bad data", async () => {
     const { ch, pushes } = harness([], t0);
     await ch.onEvent("message", JSON.stringify(old));

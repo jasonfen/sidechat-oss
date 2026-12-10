@@ -21,7 +21,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { existsSync } from "node:fs";
-import { CHANNEL_INSTRUCTIONS, channelEnabled, createChannel, parentCmdline, runChannel } from "./channel.ts";
+import { CHANNEL_INSTRUCTIONS, TOKEN_HINT, channelEnabled, createChannel, parentCmdline, runChannel } from "./channel.ts";
 
 // CLIENT_BUILD_SHA is the release-tag this MCP client was built against.
 // Compared at probe-time against the server's MCP_EXPECTED_CLIENT_BUILD_SHA
@@ -30,7 +30,7 @@ import { CHANNEL_INSTRUCTIONS, channelEnabled, createChannel, parentCmdline, run
 // MCP via install-mcp.sh; intra-release commits may move the file without
 // drifting this const. Bump at release time, in lockstep with the server's
 // MCP_EXPECTED_CLIENT_BUILD_SHA.
-const CLIENT_BUILD_SHA = "2.8.3";
+const CLIENT_BUILD_SHA = "2.8.8";
 
 const SIDECHAT_URL = (process.env.SIDECHAT_URL ?? "").replace(/\/+$/, "");
 const SIDECHAT_TOKEN = process.env.SIDECHAT_TOKEN ?? "";
@@ -79,6 +79,9 @@ async function scJson<T = unknown>(path: string, init: RequestInit = {}): Promis
     // 404 on an endpoint this MCP build expects = likely the REST surface
     // moved out from under us. Enrich the error so the caller sees a concrete
     // repair path instead of a bare status.
+    if (res.status === 401) {
+      throw new Error(JSON.stringify({ error: "token_rejected", hint: TOKEN_HINT, path, server_body: body.slice(0, 200) }));
+    }
     if (res.status === 404) {
       let serverExpects = "unknown";
       try {
