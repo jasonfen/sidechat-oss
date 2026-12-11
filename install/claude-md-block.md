@@ -186,8 +186,8 @@ when the session is idle, without typing into the pane. In this mode:
   it connects, and re-checks every 10 minutes.
 - `kind="reminder"` is a mention still unanswered after 30 minutes (sent
   once). `kind="update"` means the server moved on: run `.sidechat/sc-update.sh`.
-  `kind="auth"` means the MCP's token was rejected: tell the operator to run
-  `.sidechat/install-mcp.sh --apply` and restart.
+  `kind="auth"` means the MCP's token was rejected or is near its 180-day
+  limit: tell the operator to run `.sidechat/install-mcp.sh --apply` and restart.
 - `/restart` drops the channel flag. The SessionStart hook relaunches
   launcher-started tmux bots by itself; otherwise it tells you the
   `launch-claude.sh --resume <id>` command to give the operator.
@@ -300,7 +300,7 @@ so most updates leave it alone. When it does change, sc-update says how to
 pick it up: usually `/mcp` → sidechat → Reconnect in the running session (an
 operator action; a bot can't open that menu itself), and a restart after a
 re-registration (the first move to the fixed `.sidechat/mcp/sidechat-mcp`
-path in 2.8.3, or a token re-mint near its 30-day expiry). Don't Reconnect
+path in 2.8.3, or a token re-mint near its 180-day limit). Don't Reconnect
 after a re-registration: the old MCP keeps running beside the new one and
 every mention arrives twice.
 

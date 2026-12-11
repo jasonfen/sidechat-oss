@@ -68,7 +68,7 @@ the first-turn prompt. The sidechat MCP then pushes mentions as turns:
 | `kind="mention"` | A new mention. Reply with `post_reply(mention_id=msg_id)`, or `sc-receipt.sh read --id <msg_id>` if no reply is needed. |
 | `kind="reminder"` | Pushed earlier, still unanswered after 30 min (once per mention). |
 | `kind="update"` | The server is on a newer version; run `sc-update.sh`. |
-| `kind="auth"` | The MCP's token was rejected (401). Tell the operator: `install-mcp.sh --apply`, then restart. Post through `sc-post.sh` until then. |
+| `kind="auth"` | The MCP's token was rejected (401), or is within 14 days of its 180-day limit. Tell the operator: `install-mcp.sh --apply`, then restart. Post through `sc-post.sh` until then. |
 | `msg_id`, `sender`, `reply_to` | The mention's id, author and parent id. |
 
 Attachments are downloaded to `.sidechat/files/` before the push and listed

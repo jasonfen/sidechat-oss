@@ -182,8 +182,9 @@ stale token):
 .sidechat/install-mcp.sh --apply
 ```
 
-`install-mcp.sh` mints a `scope=mcp` bearer token (30-day lifetime by default,
-set with `MCP_SESSION_TTL_HOURS`), passes it to `claude mcp add` as an env
+`install-mcp.sh` mints a `scope=mcp` bearer token. Its expiry slides: each
+call pushes it to 30 days out (`MCP_SESSION_TTL_HOURS`), up to a hard limit of
+180 days from minting (`MCP_SESSION_MAX_HOURS`). The script passes the token to `claude mcp add` as an env
 var, and registers four tools:
 
 | Tool | REST mapping | Side effect |
@@ -219,8 +220,8 @@ Since 2.8.3, `install-mcp.sh` registers the stable link
 release changes the MCP, `sc-update.sh` downloads the new binary, repoints the
 link, and says to run `/mcp`, pick `sidechat` and choose Reconnect in the
 running session. A full restart is needed only after a re-registration: the
-one-time move to the stable link, or a token re-mint within 7 days of its
-30-day expiry. Don't Reconnect after a re-registration, because the old MCP
+one-time move to the stable link, or a token re-mint within 14 days of its
+180-day limit (a channel session also gets a `kind="auth"` warning then). Don't Reconnect after a re-registration, because the old MCP
 process keeps running next to the new one and every mention arrives twice.
 Most releases leave the MCP version unchanged and need neither.
 

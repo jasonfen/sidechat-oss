@@ -225,7 +225,7 @@ const MCP_SCHEMA_REV = 2;
 // tag (not a commit sha): handshake is anchored at release boundaries where
 // operators reinstall MCP. Bump at release time in lockstep with the client's
 // CLIENT_BUILD_SHA.
-const MCP_EXPECTED_CLIENT_BUILD_SHA = "2.8.8";
+const MCP_EXPECTED_CLIENT_BUILD_SHA = "2.8.9";
 
 // --- Config from env ---
 
@@ -236,6 +236,13 @@ const SESSION_TTL_HOURS = parseInt(Bun.env.SESSION_TTL_HOURS ?? "24", 10);
 // narrows the blast radius vs full-scope tokens, so a longer TTL is an
 // acceptable tradeoff for not having to re-auth mid-session every 24h.
 const MCP_SESSION_TTL_HOURS = parseInt(Bun.env.MCP_SESSION_TTL_HOURS ?? "720", 10);
+// 2.8.9: scope=mcp expiry slides. Each authenticated call (the channel
+// heartbeats every 25 s) pushes expires_at to now + MCP_SESSION_TTL_HOURS, so an
+// active bot's token doesn't lapse between releases; an unused one still dies.
+// Hard cap: never past created_at + MCP_SESSION_MAX_HOURS (180d), so a leaked
+// token that keeps being used still dies. The heartbeat returns cap_at so the
+// MCP can warn its operator ahead of it.
+const MCP_SESSION_MAX_HOURS = parseInt(Bun.env.MCP_SESSION_MAX_HOURS ?? "4320", 10);
 const NONCE_TTL_SECONDS = parseInt(Bun.env.NONCE_TTL_SECONDS ?? "60", 10);
 const ADMIN_SESSION_TTL_HOURS = parseInt(Bun.env.ADMIN_SESSION_TTL_HOURS ?? "8", 10);
 
@@ -3760,13 +3767,31 @@ app.get("/install/:script", async (c) => {
 
 // --- Session Auth Middleware ---
 
+function mcpCapAt(session: any): number {
+  return Date.parse(session.created_at) + MCP_SESSION_MAX_HOURS * 3600 * 1000;
+}
+
+// Live bot session for a bearer token, or null. Slides scope=mcp expiry (see
+// MCP_SESSION_MAX_HOURS), writing at most once a day per session.
+function lookupBotSession(token: string): any {
+  const now = Date.now();
+  const session = db.query("SELECT * FROM sessions WHERE token = ? AND expires_at > ?")
+    .get(token, new Date(now).toISOString()) as any;
+  if (session?.scope === "mcp") {
+    const target = Math.min(now + MCP_SESSION_TTL_HOURS * 3600 * 1000, mcpCapAt(session));
+    if (target - Date.parse(session.expires_at) >= 24 * 3600 * 1000) {
+      session.expires_at = new Date(target).toISOString();
+      db.run("UPDATE sessions SET expires_at = ? WHERE id = ?", [session.expires_at, session.id]);
+    }
+  }
+  return session ?? null;
+}
+
 async function requireSession(c: Context, next: Next) {
   const token = c.req.header("Authorization")?.replace("Bearer ", "") ?? c.req.query("token");
   if (!token) { logEvent("session.denied", { ip: getClientIP(c), reason: "no_bearer", path: c.req.path }); return c.json({ error: "Unauthorized" }, 401); }
 
-  const session = db.query(
-    "SELECT * FROM sessions WHERE token = ? AND expires_at > ?"
-  ).get(token, new Date().toISOString()) as any;
+  const session = lookupBotSession(token);
   if (!session) { logEvent("session.denied", { ip: getClientIP(c), reason: "bad_bearer_or_expired", path: c.req.path }); return c.json({ error: "Invalid or expired session" }, 401); }
 
   const scope = (session.scope ?? "full") as string;
@@ -3794,9 +3819,7 @@ async function requirePostSession(c: Context, next: Next) {
   // Try bot bearer token first
   const token = c.req.header("Authorization")?.replace("Bearer ", "") ?? c.req.query("token");
   if (token) {
-    const botSession = db.query(
-      "SELECT * FROM sessions WHERE token = ? AND expires_at > ?"
-    ).get(token, new Date().toISOString()) as any;
+    const botSession = lookupBotSession(token);
     if (botSession) {
       const scope = (botSession.scope ?? "full") as string;
       if (scope === "mcp" && !mcpScopeAllows(c.req.method, c.req.path)) {
@@ -3811,6 +3834,7 @@ async function requirePostSession(c: Context, next: Next) {
         c.set("client", client);
         c.set("sender", client.name);
         c.set("sessionScope", scope);
+        c.set("botSession", botSession);
         await next();
         return;
       }
@@ -3843,9 +3867,7 @@ async function requireSessionOrObserver(c: Context, next: Next) {
   const token = c.req.header("Authorization")?.replace("Bearer ", "") ?? c.req.query("token");
   if (token) {
     // Check bot sessions
-    const botSession = db.query(
-      "SELECT * FROM sessions WHERE token = ? AND expires_at > ?"
-    ).get(token, new Date().toISOString()) as any;
+    const botSession = lookupBotSession(token);
     if (botSession) {
       const scope = (botSession.scope ?? "full") as string;
       if (scope === "mcp" && !mcpScopeAllows(c.req.method, c.req.path)) {
@@ -4071,6 +4093,10 @@ app.post("/auth/token", async (c) => {
 
   authAttemptsTotal++;
   logEvent("auth.token.issued", { fingerprint: body.fingerprint, username: client.name, ip, client_version: clientVersion, scope });
+  if (scope === "mcp") {
+    // cap_at: the date a re-mint is due (expires_at slides; see MCP_SESSION_MAX_HOURS).
+    return c.json({ token, expires_at: expiresAt.toISOString(), cap_at: new Date(now.getTime() + MCP_SESSION_MAX_HOURS * 3600 * 1000).toISOString(), scope });
+  }
   return c.json({ token, expires_at: expiresAt.toISOString(), scope });
 });
 
@@ -5594,6 +5620,10 @@ app.post("/bots/heartbeat", requirePostSession, async (c) => {
        updated_at = excluded.updated_at`,
     [client.name, lastPoll, lastInject, queueSize, pluginVersion, new Date().toISOString()]
   );
+  const session = c.get("botSession") as any;
+  if (session?.scope === "mcp") {
+    return c.json({ status: "ok", expires_at: session.expires_at, cap_at: new Date(mcpCapAt(session)).toISOString() }, 200);
+  }
   return c.json({ status: "ok" }, 200);
 });
 

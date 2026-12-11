@@ -87,6 +87,16 @@ describe("createChannel", () => {
     expect(pushes[0].content).toContain("install-mcp.sh --apply");
   });
 
+  it("warns once when the token's hard cap is within 14 days (2.8.9)", async () => {
+    const { ch, pushes } = harness([], t0);
+    await ch.checkCap("2026-11-18T12:00:00.000Z"); // 31 days out: quiet
+    expect(pushes).toEqual([]);
+    await ch.checkCap("2026-10-28T12:00:00.000Z"); // 10 days out
+    await ch.checkCap("2026-10-28T12:00:00.000Z");
+    expect(pushes.map((p) => p.meta)).toEqual([{ kind: "auth" }]);
+    expect(pushes[0].content).toContain("2026-10-28");
+  });
+
   it("ignores messages before it knows who it is, and survives bad data", async () => {
     const { ch, pushes } = harness([], t0);
     await ch.onEvent("message", JSON.stringify(old));

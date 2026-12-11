@@ -28,7 +28,7 @@
 #                                         # .sidechat/mcp/sidechat-mcp; no token, no registration
 #
 # The minted scope=mcp token lasts MCP_SESSION_TTL_HOURS (30 days by default).
-# sc-update.sh re-runs --apply when it is within 7 days of expiry.
+# sc-update.sh re-runs --apply within 14 days of the token's due date (the 180-day cap on 2.8.9+ servers, whose expiry slides on use).
 
 set -euo pipefail
 
@@ -276,6 +276,9 @@ TOKEN_RESPONSE=$(curl -sf -X POST "$SERVER_URL/auth/token?scope=mcp" \
 TOKEN=$(echo "$TOKEN_RESPONSE" | jq -r '.token')
 SCOPE=$(echo "$TOKEN_RESPONSE" | jq -r '.scope')
 EXPIRES=$(echo "$TOKEN_RESPONSE" | jq -r '.expires_at')
+# 2.8.9 servers slide expires_at on use and return cap_at, the hard limit; that
+# is the date a re-mint is due. Older servers: expires_at.
+DUE=$(echo "$TOKEN_RESPONSE" | jq -r '.cap_at // .expires_at')
 if [[ -z "$TOKEN" || "$TOKEN" == "null" ]]; then
   echo "ERROR: $(echo "$TOKEN_RESPONSE" | jq -r '.error // "token exchange failed"')" >&2
   exit 1
@@ -328,7 +331,7 @@ if $APPLY; then
   # Remove any previous registration so --apply is idempotent.
   claude mcp remove "$MCP_NAME" -s user >/dev/null 2>&1 || true
   "${CMD[@]}"
-  mkdir -p "$BIN_CACHE" && echo "$EXPIRES" > "$BIN_CACHE/token-expires"
+  mkdir -p "$BIN_CACHE" && echo "$DUE" > "$BIN_CACHE/token-expires"
   echo ""
   echo "  Done. Verify with: claude mcp list"
 

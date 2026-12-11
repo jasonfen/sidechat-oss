@@ -233,7 +233,7 @@ fi
 # up the new binary without a restart. A full --apply (new token, changed
 # registration) needs a restart, because Reconnect would leave the old MCP
 # running beside the new one; it runs only to move an older install onto the
-# link, or to re-mint a token within 7 days of expiry.
+# link, or to re-mint a token within 14 days of its due date.
 if command -v jq &>/dev/null && [[ -f "$HOME/.claude.json" ]] && [[ -x "$SCRIPT_DIR/install-mcp.sh" ]]; then
   CURRENT_MCP_CMD=$(jq -r '.mcpServers.sidechat.command // empty' "$HOME/.claude.json" 2>/dev/null)
   if [[ -n "$CURRENT_MCP_CMD" ]]; then
@@ -253,8 +253,9 @@ if command -v jq &>/dev/null && [[ -f "$HOME/.claude.json" ]] && [[ -x "$SCRIPT_
     TOKEN_DUE=false
     TOKEN_EXPIRES=$(cat "$SCRIPT_DIR/mcp/token-expires" 2>/dev/null || true)
     if [[ -n "$TOKEN_EXPIRES" ]]; then
-      TOKEN_DAYS=$(jq -rn --arg e "$TOKEN_EXPIRES" '(($e | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) - now) / 86400 | floor' 2>/dev/null || true)
-      [[ -n "$TOKEN_DAYS" && "$TOKEN_DAYS" -lt 7 ]] && TOKEN_DUE=true
+      # Re-mint inside 14 days, compared exactly (floor() let 7.15 days skip, 2.8.9).
+      # token-expires holds the hard cap on 2.8.9+ (expires_at slides on use).
+      [[ $(jq -rn --arg e "$TOKEN_EXPIRES" '(($e | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601) - now) < 14 * 86400' 2>/dev/null) == true ]] && TOKEN_DUE=true
     fi
     if $TOKEN_DUE || { ! $STABLE_MCP && { $MCP_DRIFT || [[ -n "$CURRENT_MCP_VER" ]]; }; }; then
       if $TOKEN_DUE; then echo "MCP token expires $TOKEN_EXPIRES. Re-registering..."
