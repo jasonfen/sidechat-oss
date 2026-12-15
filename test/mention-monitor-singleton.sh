@@ -118,15 +118,15 @@ out=$(echo '{"session_id":"abc-123"}' | bash "$T/hooks/sessionstart-autoarm-moni
 [[ "$out" == *"configured for the channel wake path"* && "$out" == *"launch-claude.sh --resume abc-123"* && "$out" == *timeout_ms* ]] \
   || fail "channel-configured-but-off not reported: $out"
 [[ "$out" == *"expired or revoked"* ]] && fail "token warning with a good token"
-# 2.8.8: in a launch-claude.sh --continue tmux pane it queues a relaunch, once per 10 min
-printf '#!/bin/bash\necho "/x/.sidechat/launch-claude.sh --continue"\n' > "$T/bin/tmux"; chmod +x "$T/bin/tmux"
+# 2.8.8: in a launch-claude.sh tmux pane it queues a relaunch, once per 10 min
+printf '#!/bin/bash\necho "/x/.sidechat/launch-claude.sh --permission-mode bypassPermissions"\n' > "$T/bin/tmux"; chmod +x "$T/bin/tmux"
 printf '#!/bin/bash\ntouch "%s/relaunched"\n' "$T" > "$T/relaunch-claude.sh"; chmod +x "$T/relaunch-claude.sh"
 out=$(TMUX_PANE=%9 bash "$T/hooks/sessionstart-autoarm-monitor.sh" </dev/null)
 [[ -e "$T/relaunched" && "$out" == *"relaunch-claude.sh is queued"* && "$out" != *timeout_ms* ]] || fail "no relaunch queued: $out"
 rm "$T/relaunched"
 out=$(TMUX_PANE=%9 bash "$T/hooks/sessionstart-autoarm-monitor.sh" </dev/null)
 [[ ! -e "$T/relaunched" && "$out" == *"loop guard"* && "$out" == *timeout_ms* ]] || fail "loop guard did not hold: $out"
-# a pane not started by the launcher with --continue only gets the message
+# a pane not started by the launcher only gets the message
 rm "$T/.channel-relaunch.stamp"; printf '#!/bin/bash\necho "claude --resume x"\n' > "$T/bin/tmux"
 out=$(TMUX_PANE=%9 bash "$T/hooks/sessionstart-autoarm-monitor.sh" </dev/null)
 [[ ! -e "$T/relaunched" && "$out" == *"configured for the channel wake path"* ]] || fail "relaunched a non-launcher pane: $out"

@@ -50,12 +50,13 @@ WAKE_PATH=$(sed -n 's/^WAKE_PATH=//p' "$SCRIPT_DIR/config" 2>/dev/null | tail -1
 
 CHANNEL_OFF=""
 if [[ "$WAKE_PATH" == "channel" ]]; then
-  # A tmux pane started by launch-claude.sh --continue can relaunch itself with the
-  # flag, keeping the conversation. Loop guard: at most once per 10 minutes.
+  # A tmux pane started by launch-claude.sh can relaunch itself with the flag; the
+  # launcher adds --continue, which keeps the conversation. Loop guard: at most once
+  # per 10 minutes.
   START_CMD=""
   [[ -n "${TMUX_PANE:-}" ]] && START_CMD=$(tmux display -p -t "$TMUX_PANE" '#{pane_start_command}' 2>/dev/null)
   STAMP="$SCRIPT_DIR/.channel-relaunch.stamp"
-  if [[ "$START_CMD" == *launch-claude.sh* && "$START_CMD" =~ --(continue|resume) ]]; then
+  if [[ "$START_CMD" == *launch-claude.sh* ]]; then
     if [[ -e "$STAMP" && $(( $(date +%s) - $(stat -c %Y "$STAMP" 2>/dev/null || stat -f %m "$STAMP") )) -lt 600 ]]; then
       CHANNEL_OFF="SideChat channel flag is missing again, less than 10 minutes after an automatic relaunch, so not relaunching (loop guard). Check .sidechat/relaunch-claude.log and tell the operator. Meanwhile, use the poller as a fallback: "
     else

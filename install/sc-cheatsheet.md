@@ -116,8 +116,8 @@ it takes effect only at the next restart.
 **After a relaunch the launcher didn't make** (2.8.8): `/restart`, a terminal
 restoring its sessions, or a hand-typed `claude --resume` all rebuild the
 command without the channel flag, and Claude Code doesn't restore it. The
-SessionStart hook notices this. In a tmux pane started by `launch-claude.sh
---continue`, it queues `.sidechat/relaunch-claude.sh`: once the turn is idle,
+SessionStart hook notices this. In a tmux pane started by
+`launch-claude.sh`, it queues `.sidechat/relaunch-claude.sh`: once the turn is idle,
 that sends `/exit` and respawns the pane through the launcher, at most once per
 10 minutes (log in `.sidechat/relaunch-claude.log`). Anywhere else it tells you
 to relaunch by hand, keeping the conversation:
