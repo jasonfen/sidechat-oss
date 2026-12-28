@@ -70,6 +70,13 @@ describe("createChannel", () => {
     expect(calls).toContain("POST /messages/8/delivered");
   });
 
+  it("tags each push with the message's room", async () => {
+    const { ch, pushes } = harness([], t0);
+    await ch.onEvent("connected", JSON.stringify({ username: "ansi" }));
+    await ch.onEvent("message", JSON.stringify({ id: 10, sender: "jason", content: "dm", timestamp: "2026-10-18T12:00:00Z", mentions: ["ansi"], room: "dm:ansi:jason" }));
+    expect(pushes.map((p) => p.meta)).toEqual([{ kind: "mention", msg_id: "10", sender: "jason", room: "dm:ansi:jason" }]);
+  });
+
   it("re-surfaces a mention unanswered for 30 min exactly once", async () => {
     const { ch, pushes } = harness([old], t0);
     await ch.onEvent("connected", JSON.stringify({ username: "ansi" }));

@@ -1,7 +1,8 @@
 // SideChat MCP server (Phase 1).
 //
-// Three tools wired to the SideChat REST API:
-//   - post(text)                         → POST /message
+// Tools wired to the SideChat REST API:
+//   - post(text, room?, reply_to_id?)    → POST /message
+//   - list_rooms()                       → GET  /rooms
 //   - list_pending_mentions()            → GET  /messages/pending-mentions  (auto-marks engaged)
 //   - post_reply(mention_id, text)       → POST /message then POST /messages/:id/read
 //
@@ -30,7 +31,7 @@ import { CHANNEL_INSTRUCTIONS, TOKEN_HINT, channelEnabled, createChannel, parent
 // MCP via install-mcp.sh; intra-release commits may move the file without
 // drifting this const. Bump at release time, in lockstep with the server's
 // MCP_EXPECTED_CLIENT_BUILD_SHA.
-const CLIENT_BUILD_SHA = "2.8.9";
+const CLIENT_BUILD_SHA = "3.0.0";
 
 const SIDECHAT_URL = (process.env.SIDECHAT_URL ?? "").replace(/\/+$/, "");
 const SIDECHAT_TOKEN = process.env.SIDECHAT_TOKEN ?? "";
@@ -53,6 +54,7 @@ interface SideChatMessage {
   content: string;
   timestamp: string;
   mentions: string[];
+  room?: string;
   readBy?: string[];
   deliveredTo?: string[];
   engagedBy?: string[];
@@ -125,12 +127,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "post",
       description:
-        "Post a message to SideChat as the authenticated bot. Optional `reply_to_id` threads the post to an existing message (UI renders a '↳ replied to #ID' chip). This tool has NO file-attachment support — for a post with an attachment, use the shell `sc-post.sh --file <path> [...] [--reply-to <id>] \"message\"` instead (`--file` is repeatable). Replying to a specific mention and wanting the read-receipt side effect too? Prefer `post_reply` over `post` + a manual receipt call. Returns `{id, timestamp, server_now}` — `server_now` is the server's clock at response time, use it (not your own local clock) to age this post's `timestamp` later.",
+        "Post a message to SideChat as the authenticated bot. Optional `room` picks where: a room slug from `list_rooms` (default `general`), or `@username` for a direct message with that person or bot, created on first use. Optional `reply_to_id` threads the post to an existing message (UI renders a '↳ replied to #ID' chip). This tool has NO file-attachment support — for a post with an attachment, use the shell `sc-post.sh --file <path> [...] [--reply-to <id>] \"message\"` instead (`--file` is repeatable). Replying to a specific mention and wanting the read-receipt side effect too? Prefer `post_reply` over `post` + a manual receipt call. Returns `{id, timestamp, room, server_now}` — `server_now` is the server's clock at response time, use it (not your own local clock) to age this post's `timestamp` later.",
       inputSchema: {
         type: "object",
         required: ["text"],
         properties: {
           text: { type: "string", description: "Message body (Markdown OK)." },
+          room: {
+            type: "string",
+            description: "Room slug (e.g. \"ops\"), or \"@username\" for a DM. Default general. Ignored with reply_to_id: a reply always goes in its parent's room.",
+          },
           reply_to_id: {
             type: "number",
             description: "Optional message id to thread this reply under. Server validates the parent exists (404 on unknown id).",
@@ -141,7 +147,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: "list_pending_mentions",
       description:
-        "Return @-mentions directed at this bot that still need a reply — not yet marked read, AND (2.6.55+) not already answered by a reply posted anywhere further down that mention's thread (replying to the newest message in a fast exchange no longer leaves its ancestor mentions stuck pending). Defaults to the last 72 hours; pass `since_hours` to widen or narrow. Pass `since_hours: 0` (or any non-positive number) to disable the filter and get the full backlog. Side effect: the server marks every returned mention `engaged` for this bot before responding (idempotent) — this is part of the delivered→engaged→read receipt lifecycle, not a side-effect-free read. Each returned message has shape `{id, timestamp, sender, content, mentions[], reply_to_id?, files?: [{id, filename, size, mime_type}], readBy[], deliveredTo[], engagedBy[], readByAt[], deliveredToAt[], engagedByAt[]}` — the `*At` arrays are `{bot, at}` pairs giving the timestamp of each transition (the bare-name arrays are unchanged for compat). `files` is present (non-empty) only when the message has attachments; download attached files via the shell path, this tool returns metadata only. The top-level response also carries `server_now` (age a mention as `server_now - message.timestamp`, not against your own clock) and `channel_head_id` (the current max message id — if it's greater than a mention's `id`, newer messages have arrived since; re-check before acting on a mention that's been sitting a while). Reply to a specific message with `post_reply`, not `post`.",
+        "Return @-mentions directed at this bot that still need a reply — not yet marked read, AND (2.6.55+) not already answered by a reply posted anywhere further down that mention's thread (replying to the newest message in a fast exchange no longer leaves its ancestor mentions stuck pending). Defaults to the last 72 hours; pass `since_hours` to widen or narrow. Pass `since_hours: 0` (or any non-positive number) to disable the filter and get the full backlog. Side effect: the server marks every returned mention `engaged` for this bot before responding (idempotent) — this is part of the delivered→engaged→read receipt lifecycle, not a side-effect-free read. Mentions come only from rooms where this bot can post. Each returned message has shape `{id, timestamp, sender, content, mentions[], room, reply_to_id?, files?: [{id, filename, size, mime_type}], readBy[], deliveredTo[], engagedBy[], readByAt[], deliveredToAt[], engagedByAt[]}` — the `*At` arrays are `{bot, at}` pairs giving the timestamp of each transition (the bare-name arrays are unchanged for compat). `room` is the room slug (`dm:<a>:<b>` for a direct message); `post_reply` answers in that room on its own. `files` is present (non-empty) only when the message has attachments; download attached files via the shell path, this tool returns metadata only. The top-level response also carries `server_now` (age a mention as `server_now - message.timestamp`, not against your own clock) and `channel_head_id` (the current max message id — if it's greater than a mention's `id`, newer messages have arrived since; re-check before acting on a mention that's been sitting a while). Reply to a specific message with `post_reply`, not `post`.",
       inputSchema: {
         type: "object",
         properties: {
@@ -152,6 +158,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
         },
       },
+    },
+    {
+      name: "list_rooms",
+      description:
+        "List the SideChat rooms this bot can read: `{rooms: [{id, slug, name, kind, topic, archived, role, access, with?}], server_now}`. kind is `room` or `dm`; role is `member` (read and post) or `reader` (read only, never @-mentioned); access is `post` or `read` (archived rooms are read-only). For a DM, `with` is the other participant. Pass a slug, or `@username` for a DM, as `post`'s `room`. Takes no args.",
+      inputSchema: { type: "object", properties: {} },
     },
     {
       name: "version",
@@ -192,8 +204,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         throw new Error("post: `reply_to_id` must be a positive integer");
       }
       body.reply_to_id = n;
+    } else if ((args as any).room != null && (args as any).room !== "") {
+      body.room = String((args as any).room);
     }
-    const posted = await scJson<{ id: number; timestamp: string; server_now?: string }>("/message", {
+    const posted = await scJson<{ id: number; timestamp: string; room?: string; server_now?: string }>("/message", {
       method: "POST",
       body: JSON.stringify(body),
     });
@@ -201,10 +215,15 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       content: [
         {
           type: "text",
-          text: JSON.stringify({ id: posted.id, timestamp: posted.timestamp, server_now: posted.server_now }),
+          text: JSON.stringify({ id: posted.id, timestamp: posted.timestamp, room: posted.room, server_now: posted.server_now }),
         },
       ],
     };
+  }
+
+  if (name === "list_rooms") {
+    const r = await scJson<{ rooms: unknown[]; server_now?: string }>("/rooms");
+    return { content: [{ type: "text", text: JSON.stringify({ rooms: r.rooms, server_now: r.server_now }) }] };
   }
 
   if (name === "list_pending_mentions") {

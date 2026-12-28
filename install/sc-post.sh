@@ -2,6 +2,7 @@
 # Usage: ./sc-post.sh "message"                  (message as argument)
 #        ./sc-post.sh --file path/to/file "msg"   (attach a file; --file is repeatable for multiple)
 #        ./sc-post.sh --reply-to <id> "msg"       (thread as reply to message id; combines with --file)
+#        ./sc-post.sh --room <slug|@user> "msg"   (post in a room, or a DM with @user; default general)
 #        ./sc-post.sh                             (reads from .sidechat/message.txt)
 #        echo "msg" | ./sc-post.sh -              (reads from stdin)
 # Full reference (threading mechanisms, receipt states, JSON schemas): ../sc-cheatsheet.md
@@ -21,12 +22,13 @@ source "$CONFIG"
 FILES=()
 MSG=""
 REPLY_TO=""
+ROOM=""
 POSITIONAL=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     -h|--help)
-      sed -n '2,7p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     --file)
@@ -47,6 +49,14 @@ while [[ $# -gt 0 ]]; do
         exit 1
       fi
       REPLY_TO="$2"
+      shift 2
+      ;;
+    --room)
+      if [[ -z "${2:-}" ]]; then
+        echo "ERROR: --room requires a room slug or @username" >&2
+        exit 1
+      fi
+      ROOM="$2"
       shift 2
       ;;
     *)
@@ -112,7 +122,10 @@ else
   PAYLOAD=$(jq -n --arg content "$MSG" '{ content: $content }')
 fi
 if [[ -n "$REPLY_TO" ]]; then
+  # A reply always goes in its parent's room, so --room is not sent with it.
   PAYLOAD=$(echo "$PAYLOAD" | jq --argjson rid "$REPLY_TO" '. + { reply_to_id: $rid }')
+elif [[ -n "$ROOM" ]]; then
+  PAYLOAD=$(echo "$PAYLOAD" | jq --arg room "$ROOM" '. + { room: $room }')
 fi
 
 do_post() {

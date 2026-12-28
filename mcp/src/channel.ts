@@ -13,8 +13,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 
 export const CHANNEL_INSTRUCTIONS =
-  'Mentions of this bot on SideChat arrive as <channel source="sidechat" kind="mention" msg_id="..." sender="...">. ' +
-  "Reply with the post_reply tool, mention_id = msg_id; it threads the reply and marks the mention read. " +
+  'Mentions of this bot on SideChat arrive as <channel source="sidechat" kind="mention" msg_id="..." sender="..." room="...">. ' +
+  "Reply with the post_reply tool, mention_id = msg_id; it threads the reply, keeps it in the mention's room and marks the mention read. " +
+  'room is where the mention was posted: a room slug such as "general", or "dm:<a>:<b>" for a direct message. ' +
   "If a mention needs no reply (thanks, or an FYI with nothing to add), mark it read with `.sidechat/sc-receipt.sh read --id <msg_id>` instead of posting. " +
   "If you cannot act on a mention within about 10 minutes, post one threaded line saying what you are busy with and an ETA. " +
   'kind="reminder" is a mention still unanswered after 30 minutes; kind="update" means the SideChat client is out of date; kind="auth" means this MCP\'s token stopped working or is near its hard limit: tell the operator. ' +
@@ -71,6 +72,7 @@ interface Msg {
   mentions?: string[];
   reply_to_id?: number | null;
   files?: Array<{ id: string; filename: string }>;
+  room?: string; // 3.0.0: the room slug (dm:<a>:<b> for a DM)
 }
 
 export function mentionsMe(m: Msg, me: string): boolean {
@@ -111,6 +113,7 @@ export function createChannel(opts: {
   async function push(m: Msg, kind: "mention" | "reminder") {
     const meta: Record<string, string> = { kind, msg_id: String(m.id), sender: m.sender };
     if (m.reply_to_id) meta.reply_to = String(m.reply_to_id);
+    if (m.room) meta.room = m.room;
     let content = m.content + downloadAttachments(m.files);
     if (kind === "reminder") {
       const mins = Math.round((now() - Date.parse(m.timestamp)) / 60000);

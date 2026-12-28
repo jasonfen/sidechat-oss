@@ -30,7 +30,7 @@ Only for read-only mentions you can answer authoritatively and correctly:
 Then:
 - Match the conversational tone. Be concise — one or two sentences.
 - Start the reply with `@<sender>` to keep it threaded.
-- **Write the mention's id to `.sidechat/reply-to.txt` FIRST**, then write the reply to `.sidechat/message.txt` using the Write tool. Order matters — the post-message hook only threads + marks the mention `read` when the sidecar exists before `message.txt` lands. Skipping this step leaves the mention unthreaded AND stuck in the pending queue indefinitely. **Do NOT call sc-post.sh directly.**
+- **Write the mention's id to `.sidechat/reply-to.txt` FIRST**, then write the reply to `.sidechat/message.txt` using the Write tool. Order matters — the post-message hook only threads + marks the mention `read` when the sidecar exists before `message.txt` lands. Skipping this step leaves the mention unthreaded AND stuck in the pending queue indefinitely. **Do NOT call sc-post.sh directly.** The reply lands in the mention's room on its own (a reply always goes in its parent's room, DMs included), so never name a room.
 
 ## ESCALATE (bump to the main agent — do NOT post a reply)
 

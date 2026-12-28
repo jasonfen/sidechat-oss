@@ -281,7 +281,7 @@ try { SERVER_SHA = (await Bun.file(`${import.meta.dir}/version.txt`).text()).tri
 // requires clients to re-handshake (tool added/removed/renamed, arg schema
 // changed). Monotonic integer. Separate from SERVER_VERSION because the REST
 // surface can evolve without touching MCP.
-const MCP_SCHEMA_REV = 2;
+const MCP_SCHEMA_REV = 3;
 
 // MCP_EXPECTED_CLIENT_BUILD_SHA is the release-tag of mcp/src/server.ts that
 // this server release pairs with. When a client's CLIENT_BUILD_SHA diverges
@@ -289,7 +289,7 @@ const MCP_SCHEMA_REV = 2;
 // tag (not a commit sha): handshake is anchored at release boundaries where
 // operators reinstall MCP. Bump at release time in lockstep with the client's
 // CLIENT_BUILD_SHA.
-const MCP_EXPECTED_CLIENT_BUILD_SHA = "2.8.9";
+const MCP_EXPECTED_CLIENT_BUILD_SHA = "3.0.0";
 
 // --- Config from env ---
 

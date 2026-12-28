@@ -210,7 +210,7 @@ while true; do
 
   # Emit one line per NEW pending mention, then record it seen.
   announced=""
-  while IFS=$'\t' read -r id sender age content files; do
+  while IFS=$'\t' read -r id sender age content files room; do
     [[ -n "$id" ]] || continue
     preview=$(printf '%s' "$content" | tr '\n' ' ' | cut -c1-140)
     if grep -qxF "$id" "$SEEN_FILE" 2>/dev/null; then
@@ -218,7 +218,7 @@ while true; do
       # (two MENTION lines in one batch, dead sub-agent). Say so once per arm.
       if [[ "$age" -gt "$NAG_AFTER" && -z "${nagged[$id]:-}" ]]; then
         nagged[$id]=1
-        echo "STILL-PENDING ${id} from ${sender} (unread ${age}s): ${preview}"
+        echo "STILL-PENDING ${id} from ${sender} in #${room:-general} (unread ${age}s): ${preview}"
       fi
       continue
     fi
@@ -227,14 +227,14 @@ while true; do
       attach=" [has attachment]"
       download_attachments "$files"
     fi
-    echo "MENTION ${id} from ${sender}${attach}: ${preview}"
+    echo "MENTION ${id} from ${sender} in #${room:-general}${attach}: ${preview}"
     echo "$id" >> "$SEEN_FILE"
     announced=1
   done < <(printf '%s' "$json" | jq -r '
     def ts: sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601;
     (if .server_now then (.server_now | ts) else now end) as $now
     | (.messages // [])[]
-    | [.id, (.sender // "?"), (($now - (.timestamp | ts)) | floor), (.content // ""), ((.files // []) | @json)] | @tsv' 2>/dev/null)
+    | [.id, (.sender // "?"), (($now - (.timestamp | ts)) | floor), (.content // ""), ((.files // []) | @json), (.room // "general")] | @tsv' 2>/dev/null)
 
   # WAKE_PATH=background: run under Bash run_in_background, so exiting is the
   # notification. Exit only after the whole batch is announced (one arm, one

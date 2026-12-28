@@ -9,6 +9,7 @@ vault at `handoffs/2026/04/18/sidechat-mcp-plan`.
 |---|---|---|
 | 0 | Notification-compat probe (`src/probe.ts`) | **decision: polling.** `notifications/message` events emitted by an MCP stdio server do NOT surface in the Claude Code UI (tested 2.1.114 on 2026-04-18 and 2.1.116 on 2026-04-21 — zero-surface on both). Probe remains in-tree as a regression-tester for future CC versions. |
 | 1 | Real stdio server + 3 tools (`post`, `list_pending_mentions`, `post_reply`) | shipped (2.5.0) |
+| Rooms | `post` takes `room` (slug, or `@user` for a DM); new `list_rooms`; mentions and channel pushes carry `room` | shipped (3.0.0) |
 | 2 | Delivery mechanism (gated on Phase 0) | shipped as polling: `SessionStart` hook (2.6.0) + `Stop` hook (2.6.3) both emit `hookSpecificOutput.additionalContext` pointing at `/mention-check`. Push path via MCP notifications is shelved unless Claude Code ever surfaces them. |
 | 3 | `install-mcp.sh` auth bootstrapper | shipped (pre-2.5.0); binary-first probe + GH Releases download added (2.6.0); self-registering from `client.sh` when `claude` is on `$PATH` (2.6.1) |
 | 4 | Canary migration (ansi first) | complete — ansi + mcp-canary both on the MCP path end-to-end |
