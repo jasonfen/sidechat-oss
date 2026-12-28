@@ -4801,6 +4801,11 @@ app.get("/admin", requireAdmin, (c) => {
   .install-cmd .label { color: #484f58; font-size: 11px; text-transform: uppercase; letter-spacing: 0.3px; min-width: 70px; }
   .btn-copy { background: none; border: 1px solid #30363d; border-radius: 4px; color: #8b949e; padding: 3px 8px; font-family: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
   .btn-copy:hover { border-color: #58a6ff; color: #58a6ff; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid #21262d; margin-bottom: 24px; }
+  .tabs button { background: none; border: none; border-bottom: 2px solid transparent; color: #8b949e; padding: 8px 14px; font-family: inherit; font-size: 13px; cursor: pointer; margin-bottom: -1px; }
+  .tabs button:hover { color: #c9d1d9; }
+  .tabs button[aria-selected="true"] { color: #e6edf3; border-bottom-color: #f78166; }
+  .tab-panel[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -4813,19 +4818,31 @@ app.get("/admin", requireAdmin, (c) => {
   </div>
 </div>
 <div class="container">
-  <div class="section" id="sec-pending"><h2>Pending Clients <span class="count" id="pending-count"></span></h2><div id="pending-body"></div></div>
-  <div class="section" id="sec-active"><h2>Active Clients <span class="count" id="active-count"></span></h2><div id="active-body"></div></div>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="people" aria-selected="true">Bots &amp; Users</button>
+    <button role="tab" data-tab="rooms" aria-selected="false">Rooms</button>
+    <button role="tab" data-tab="files" aria-selected="false">File Storage</button>
+  </div>
+  <div class="tab-panel" id="tab-people" role="tabpanel">
+  <div class="section" id="sec-pending"><h2>Pending Bots <span class="count" id="pending-count"></span></h2><div id="pending-body"></div></div>
+  <div class="section" id="sec-active"><h2>Active Bots <span class="count" id="active-count"></span></h2><div id="active-body"></div></div>
   <div class="section" id="sec-observers">
-    <h2>Observers <span class="count" id="obs-count"></span></h2>
+    <h2>Users <span class="count" id="obs-count"></span></h2>
     <div class="create-form" id="create-obs-form">
       <div class="field"><label>Username</label><input id="obs-user" type="text" /></div>
       <div class="field"><label>Password</label><input id="obs-pass" type="password" /></div>
       <div class="field"><label>Confirm</label><input id="obs-confirm" type="password" /></div>
       <div class="field"><label>Can Post</label><select id="obs-can-post"><option value="true" selected>Yes</option><option value="false">No</option></select></div>
-      <button class="btn-create" id="obs-create-btn">Create Observer</button>
+      <button class="btn-create" id="obs-create-btn">Create User</button>
     </div>
     <div id="obs-body"></div>
   </div>
+  <div class="section" id="sec-install">
+    <h2>Bot Install</h2>
+    <div id="install-body" class="empty">Loading...</div>
+  </div>
+  </div>
+  <div class="tab-panel" id="tab-rooms" role="tabpanel" hidden>
   <div class="section" id="sec-rooms">
     <h2>Rooms <span class="count" id="rooms-count"></span></h2>
     <div class="create-form" id="create-room-form">
@@ -4836,8 +4853,9 @@ app.get("/admin", requireAdmin, (c) => {
     </div>
     <div id="rooms-body"></div>
   </div>
+  </div>
+  <div class="tab-panel" id="tab-files" role="tabpanel" hidden>
   <div class="section" id="sec-files">
-    <h2>File Storage</h2>
     <div id="file-stats" class="empty">Loading...</div>
     <div class="create-form" id="file-settings-form">
       <div class="field"><label>Max File Size (MB)</label><input id="fs-max-file" type="number" min="1" style="width:100px" /></div>
@@ -4846,14 +4864,20 @@ app.get("/admin", requireAdmin, (c) => {
       <button class="btn-create" id="fs-save-btn">Save</button>
     </div>
   </div>
-  <div class="section" id="sec-install">
-    <h2>Client Install</h2>
-    <div id="install-body" class="empty">Loading...</div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
 <script nonce="${c.get("cspNonce")}">
 (function() {
+  function showTab(name) {
+    if (!document.getElementById('tab-' + name)) name = 'people';
+    document.querySelectorAll('.tabs button').forEach(function(b) { b.setAttribute('aria-selected', String(b.dataset.tab === name)); });
+    document.querySelectorAll('.tab-panel').forEach(function(p) { p.hidden = p.id !== 'tab-' + name; });
+  }
+  document.querySelectorAll('.tabs button').forEach(function(b) {
+    b.addEventListener('click', function() { history.replaceState(null, '', '#' + b.dataset.tab); showTab(b.dataset.tab); });
+  });
+  showTab(location.hash.slice(1));
   var SERVER_VERSION_FOR_UI = '${SERVER_VERSION}';
   var SERVER_SHA_FOR_UI = '${SERVER_SHA}';
   function relTime(iso) {
@@ -4882,7 +4906,7 @@ app.get("/admin", requireAdmin, (c) => {
 
   function renderPending(clients) {
     document.getElementById('pending-count').textContent = '(' + clients.length + ')';
-    if (!clients.length) { document.getElementById('pending-body').innerHTML = '<div class="empty">No pending clients</div>'; return; }
+    if (!clients.length) { document.getElementById('pending-body').innerHTML = '<div class="empty">No pending bots</div>'; return; }
     var html = '<table><tr><th>Name</th><th>Fingerprint</th><th>Source IP</th><th>Registered</th><th>Actions</th></tr>';
     clients.forEach(function(c) {
       html += '<tr><td>' + esc(c.name) + '</td><td class="fp">' + esc(c.fingerprint.slice(0,16)) + '&hellip;</td><td>' + esc(c.source_ip || '') + '</td><td>' + relTime(c.registered_at) + '</td>';
@@ -4895,7 +4919,7 @@ app.get("/admin", requireAdmin, (c) => {
 
   function renderActive(clients) {
     document.getElementById('active-count').textContent = '(' + clients.length + ')';
-    if (!clients.length) { document.getElementById('active-body').innerHTML = '<div class="empty">No active clients</div>'; return; }
+    if (!clients.length) { document.getElementById('active-body').innerHTML = '<div class="empty">No active bots</div>'; return; }
     var html = '<table><tr><th>Name</th><th>Fingerprint</th><th>Can Post</th><th>Last Seen</th><th>Last IP</th><th>Webhook</th><th>Version</th><th title="A reply to their message counts as a mention of them">Reply = mention</th><th>Actions</th></tr>';
     clients.forEach(function(c) {
       var ver = c.last_known_version || '';
@@ -4927,12 +4951,12 @@ app.get("/admin", requireAdmin, (c) => {
 
   function renderObservers(observers) {
     document.getElementById('obs-count').textContent = '(' + observers.length + ')';
-    if (!observers.length) { document.getElementById('obs-body').innerHTML = '<div class="empty">No observers</div>'; return; }
+    if (!observers.length) { document.getElementById('obs-body').innerHTML = '<div class="empty">No users</div>'; return; }
     var html = '<table><tr><th>Username</th><th>Role</th><th>Status</th><th>Can Post</th><th>Last Seen</th><th>Last IP</th><th title="A reply to their message counts as a mention of them">Reply = mention</th><th>Actions</th></tr>';
     observers.forEach(function(o) {
       var statusBadge = '<span class="badge ' + o.status + '">' + o.status + '</span>';
       var role = o.role || 'observer';
-      var roleBadge = '<span class="badge ' + (role === 'admin' ? 'role-admin' : 'role-observer') + '">' + role + '</span>';
+      var roleBadge = '<span class="badge ' + (role === 'admin' ? 'role-admin' : 'role-observer') + '">' + (role === 'observer' ? 'user' : role) + '</span>';
       html += '<tr><td>' + esc(o.username) + '</td><td>' + roleBadge + '</td><td>' + statusBadge + '</td><td>' + (o.can_post ? 'yes' : 'no') + '</td><td>' + relTime(o.last_seen) + '</td><td>' + esc(o.last_ip || '') + '</td>';
       html += '<td>' + replyMentionBtn(o.auto_mention_replies_to_me, 'observer-reply-mention', 'data-observer-id="' + esc(String(o.id)) + '"') + '</td>';
       if (o.status === 'active') {
@@ -5154,7 +5178,7 @@ app.get("/admin", requireAdmin, (c) => {
     .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
     .then(function(res) {
       if (!res.ok) { toast(res.data.error || 'Failed', 'error'); return; }
-      toast('Observer "' + res.data.username + '" created');
+      toast('User "' + res.data.username + '" created');
       document.getElementById('obs-user').value = '';
       document.getElementById('obs-pass').value = '';
       document.getElementById('obs-confirm').value = '';

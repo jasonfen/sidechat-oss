@@ -93,6 +93,23 @@ ok(new URL(solo.url()).searchParams.get("room") === "ops", "an observer not in g
 ok(!(await solo.textContent("#rooms-panel")).includes("#general"), "general isn't listed for them");
 await api("PUT", "/admin/rooms/1/members/obs", { cookie: "tok-boss", body: { role: "member" } });
 
-for (const [n, p] of [["obs", obs], ["boss", boss], ["solo", solo]]) ok(p.errors.length === 0, `no script errors on ${n}'s page ${p.errors.join(" | ")}`);
+// Admin page tabs: Bots & Users, Rooms, File Storage; the tab sticks in the URL hash.
+const adm = await pageAs("tok-boss");
+await adm.goto(BASE + "/admin");
+await adm.waitForSelector("#active-body table");
+ok(await adm.isVisible("#sec-active") && await adm.isHidden("#sec-rooms") && await adm.isHidden("#sec-files"), "admin opens on Bots & Users, other tabs hidden");
+ok((await adm.textContent("#tab-people")).includes("Active Bots") && (await adm.textContent("#tab-people")).includes("Users") && !/Observers|Clients/.test(await adm.textContent("#tab-people")), "labels say bots and users, not clients and observers");
+await adm.click('.tabs button[data-tab="rooms"]');
+ok(await adm.isVisible("#sec-rooms") && await adm.isHidden("#sec-active") && adm.url().endsWith("#rooms"), "the Rooms tab shows rooms and sets #rooms");
+await adm.waitForSelector("#rooms-body select");
+await adm.reload(); await adm.waitForSelector("#rooms-body select");
+ok(await adm.isVisible("#sec-rooms"), "reloading keeps the Rooms tab");
+await adm.click('.tabs button[data-tab="files"]');
+await adm.waitForFunction(() => !/Loading/.test(document.getElementById("file-stats").textContent));
+ok(await adm.isVisible("#fs-save-btn") && await adm.isHidden("#sec-rooms"), "the File Storage tab shows quota settings");
+await adm.screenshot({ path: (process.env.SHOT_DIR || "/tmp") + "/admin-files.png" });
+await adm.click('.tabs button[data-tab="people"]'); await adm.screenshot({ path: (process.env.SHOT_DIR || "/tmp") + "/admin-people.png" });
+
+for (const [n, p] of [["obs", obs], ["boss", boss], ["solo", solo], ["admin", adm]]) ok(p.errors.length === 0, `no script errors on ${n}'s page ${p.errors.join(" | ")}`);
 await browser.close();
 process.exit(fails ? 1 : 0);
