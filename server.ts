@@ -1531,6 +1531,9 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     box-shadow: 0 0 0 1px var(--signal-wash);
   }
   .file-badge .file-size { color: var(--txt-4); font-size: 11px; }
+  .msg-img { margin: 7px 0 4px; }
+  .msg-img img { display: block; max-width: min(420px, 100%); max-height: 280px; border: 1px solid var(--line); border-radius: 7px; cursor: zoom-in; background: var(--ink-2); }
+  #md-overlay-body .img-preview-full { display: block; max-width: 100%; margin: 0 auto; }
   .md-preview {
     margin-top: 7px; border: 1px solid var(--line);
     border-radius: 7px; background: var(--ink-2); overflow: hidden;
@@ -2335,7 +2338,8 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     var isMd = /\.(md|markdown)$/i.test(f.filename);
     var isYaml = /\.(ya?ml)$/i.test(f.filename);
     var isTxt = /\.(txt|log|csv|text)$/i.test(f.filename);
-    var inline = isMd || isYaml || isTxt;
+    var isImg = isPreviewImage(f.mime_type);
+    var inline = isMd || isYaml || isTxt || isImg;
     row.title = inline ? f.filename + ' — click to preview' : f.filename + ' — click to download';
     var fn = document.createElement('div');
     fn.className = 'fn';
@@ -2359,6 +2363,8 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
         openMdOverlay(f.id, f.filename, 'yaml');
       } else if (isTxt) {
         openMdOverlay(f.id, f.filename, 'txt');
+      } else if (isImg) {
+        openMdOverlay(f.id, f.filename, 'img');
       } else {
         window.location.href = '/files/' + encodeURIComponent(f.id) + '/download?token=' + encodeURIComponent(SC_TOKEN);
       }
@@ -2411,6 +2417,16 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
   });
   refreshFiles();
 
+  // Raster types the server serves back as themselves (ALLOWED_DOWNLOAD_MIME); never SVG.
+  function isPreviewImage(mime) {
+    return ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].indexOf(String(mime || '').toLowerCase()) >= 0;
+  }
+  document.addEventListener('click', function(e) {
+    var im = e.target.closest && e.target.closest('.msg-img img');
+    if (!im) return;
+    e.stopPropagation();
+    openMdOverlay(decodeURIComponent(im.getAttribute('data-img-id')), im.getAttribute('data-img-name'), 'img');
+  });
   function openMdOverlay(fileId, filename, mode) {
     mode = mode || 'md';
     var ovl = document.createElement('div');
@@ -2447,6 +2463,15 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     close.addEventListener('click', dismiss);
     ovl.addEventListener('click', function(e) { if (e.target === ovl) dismiss(); });
     document.addEventListener('keydown', esc);
+    if (mode === 'img') {
+      var im = document.createElement('img');
+      im.className = 'img-preview-full';
+      im.alt = filename;
+      im.src = dl.href;
+      body.textContent = '';
+      body.appendChild(im);
+      return;
+    }
     fetch('/files/' + encodeURIComponent(fileId) + '/download?token=' + encodeURIComponent(SC_TOKEN))
       .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
       .then(function(text){
@@ -2816,6 +2841,10 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
             '</summary>' +
             '<div class="md-preview-body" data-loaded="0">Loading\\u2026</div>' +
           '</details>';
+        } else if (isPreviewImage(f.mime_type)) {
+          filesHtml += '<div class="msg-img"><img loading="lazy" src="/files/' + encodeURIComponent(f.id) + '/download" alt="' + escapeHtml(f.filename) + '" title="' + escapeHtml(f.filename) + ' (' + sizeStr + ') \u2014 click to enlarge" data-img-id="' + encodeURIComponent(f.id) + '" data-img-name="' + escapeHtml(f.filename) + '"></div>' +
+            '<a class="file-badge" href="/files/' + encodeURIComponent(f.id) + '/download" target="_blank">' +
+            '&#x1F5BC;&#xFE0F; ' + escapeHtml(f.filename) + ' <span class="file-size">(' + sizeStr + ')</span></a>';
         } else {
           filesHtml += '<a class="file-badge" href="/files/' + encodeURIComponent(f.id) + '/download" target="_blank">' +
             '&#x1F4CE; ' + escapeHtml(f.filename) + ' <span class="file-size">(' + sizeStr + ')</span></a>';

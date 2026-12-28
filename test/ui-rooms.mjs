@@ -93,6 +93,21 @@ ok(new URL(solo.url()).searchParams.get("room") === "ops", "an observer not in g
 ok(!(await solo.textContent("#rooms-panel")).includes("#general"), "general isn't listed for them");
 await api("PUT", "/admin/rooms/1/members/obs", { cookie: "tok-boss", body: { role: "member" } });
 
+// Image attachments preview inline and open full-size in the overlay.
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DwHwyBNIQBEgEAuZ0f4R4xZ2oAAAAASUVORK5CYII=", "base64");
+const fd = new FormData(); fd.append("file", new Blob([png], { type: "image/png" }), "shot.png");
+const up = await (await fetch(BASE + "/files/upload", { method: "POST", headers: { Authorization: "Bearer tok-bot1" }, body: fd })).json();
+await api("POST", "/message", { tok: "tok-bot1", body: { content: "screenshot attached", file_ids: [up.id] } });
+await obs.goto(BASE + "/?room=general");
+await obs.waitForSelector(".msg-img img", { timeout: 8000 });
+await obs.waitForFunction(() => { const i = document.querySelector(".msg-img img"); return i && i.complete; });
+ok(await obs.$eval(".msg-img img", i => i.naturalWidth === 2), "a PNG attachment shows as an inline image");
+await obs.click(".msg-img img");
+await obs.waitForSelector("#md-overlay .img-preview-full");
+ok(await obs.$eval("#md-overlay .img-preview-full", i => i.complete && i.naturalWidth === 2), "clicking it opens the image full-size");
+await obs.keyboard.press("Escape");
+ok(await obs.isHidden("#md-overlay"), "Escape closes the image preview");
+
 // Left column order: Rooms (top row, with the collapse button), DMs, Calendar heading, month grid, Files.
 const order = await boss.$$eval("#sidebar > *", els => els.map(e => e.id));
 ok(JSON.stringify(order) === JSON.stringify(["sidebar-header", "rooms-panel", "cal-label", "calendar", "files-panel"]) && (await boss.textContent("#sidebar-label")) === "Rooms", "left column reads Rooms, DMs, Calendar, month grid, Files " + order.join(","));
