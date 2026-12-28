@@ -1,0 +1,98 @@
+// Browser test of the rooms sidebar, DMs and superuser switch (2.10.0).
+// Run through test/ui-rooms.sh, which boots a throwaway server.
+import { createRequire } from "module";
+const require = createRequire(process.env.NODE_PATH + "/");
+const { chromium } = require("playwright");
+const BASE = process.env.UI_BASE;
+let fails = 0;
+const ok = (c, what) => { console.log(`${c ? "PASS" : "FAIL"} ${what}`); if (!c) fails++; };
+const api = (method, path, { tok, cookie, body } = {}) => fetch(BASE + path, { method, redirect: "manual",
+  headers: { "Content-Type": "application/json", ...(tok ? { Authorization: `Bearer ${tok}` } : {}), ...(cookie ? { Cookie: `observer_session=${cookie}` } : {}) },
+  body: body ? JSON.stringify(body) : undefined });
+
+// Setup: #ops with boss and bot1 as members.
+const ops = (await (await api("POST", "/admin/rooms", { cookie: "tok-boss", body: { slug: "ops", name: "Ops", topic: "on-call" } })).json()).room;
+await api("PUT", `/admin/rooms/${ops.id}/members/bot1`, { cookie: "tok-boss", body: { role: "member" } });
+
+const browser = await chromium.launch();
+async function pageAs(tok) {
+  const ctx = await browser.newContext();
+  await ctx.addCookies([{ name: "observer_session", value: tok, url: BASE }]);
+  const page = await ctx.newPage();
+  page.errors = [];
+  page.on("pageerror", e => page.errors.push(String(e)));
+  page.on("console", m => { if (m.type() === "error") page.errors.push(m.text()); });
+  return page;
+}
+const obs = await pageAs("tok-obs");
+await obs.goto(BASE + "/");
+await obs.waitForSelector(".room-link.current");
+ok((await obs.textContent("#rooms-panel")).includes("#general"), "obs sees #general in the sidebar");
+ok(!(await obs.textContent("#rooms-panel")).includes("#ops"), "obs doesn't see #ops");
+await obs.fill("#msg-input", "hello from the browser");
+await obs.press("#msg-input", "Enter");
+await obs.waitForSelector("text=hello from the browser");
+const mine = (await (await api("GET", "/messages?room=general", { tok: "tok-bot1" })).json()).messages.find(m => m.content === "hello from the browser");
+ok(mine && mine.room === "general", "the UI posts into the current room");
+
+// A room obs can't read never reaches the page.
+await api("POST", "/message", { tok: "tok-bot1", body: { content: "ops-only secret", room: "ops" } });
+await obs.waitForTimeout(700);
+ok(!(await obs.content()).includes("ops-only secret"), "messages from a room obs isn't in stay off the page");
+
+// Adding obs as a reader updates the sidebar live; a new #ops message lights its dot.
+await api("PUT", `/admin/rooms/${ops.id}/members/obs`, { cookie: "tok-boss", body: { role: "reader" } });
+await obs.waitForSelector('#rooms-panel >> text=#ops');
+ok((await obs.textContent("#rooms-panel")).includes("read-only"), "#ops appears live, tagged read-only");
+await api("POST", "/message", { tok: "tok-bot1", body: { content: "ops update for readers", room: "ops" } });
+await obs.waitForSelector(".room-link.has-unread");
+ok(!(await obs.content()).includes("ops update for readers"), "the #ops message isn't shown in #general");
+await obs.click('#rooms-panel >> text=#ops');
+await obs.waitForSelector("text=ops update for readers");
+ok(await obs.isHidden("#input-bar"), "a reader gets no compose box in #ops");
+ok((await obs.textContent("#readonly-note")).includes("read-only"), "a read-only note is shown instead");
+ok((await obs.textContent("#room-title")).includes("on-call"), "the header shows the room name and topic");
+
+// Start a DM from the page.
+obs.once("dialog", d => d.accept("bot1"));
+await obs.click("#new-dm-btn");
+await obs.waitForURL(/room=dm/);
+await obs.waitForSelector(".room-link.current");
+ok((await obs.textContent("#room-title")).includes("@bot1"), "the DM opens, titled @bot1");
+await obs.fill("#msg-input", "psst bot1");
+await obs.press("#msg-input", "Enter");
+await obs.waitForSelector("text=psst bot1");
+const pend = (await (await api("GET", "/messages/pending-mentions", { tok: "tok-bot1" })).json()).messages;
+ok(pend.some(m => m.content === "psst bot1" && m.room.startsWith("dm:")), "bot1 gets the DM as a pending mention");
+
+// Admin: superuser off hides the DM, on shows it read-only.
+const boss = await pageAs("tok-boss");
+await boss.goto(BASE + "/");
+await boss.waitForSelector(".room-link.current");
+ok(!(await boss.textContent("#rooms-panel")).includes("@"), "superuser off: boss sees no one else's DMs");
+await boss.click("#superuser-btn");
+await boss.waitForLoadState("load");
+await boss.waitForSelector("#superuser-btn.on");
+ok((await boss.textContent("#rooms-panel")).includes("superuser"), "superuser on: the DM is listed, tagged superuser");
+ok((await boss.textContent("#rooms-panel")).includes("bot1 and obs"), "superuser on: the DM is named after both people");
+await boss.click('#rooms-panel .room-link:has-text("superuser")');
+await boss.waitForSelector("text=psst bot1");
+ok(await boss.isHidden("#input-bar"), "superuser reads the DM without a compose box");
+await boss.click("#superuser-btn");
+await boss.waitForURL(/room=general/, { timeout: 5000 }).catch(() => {});
+await boss.waitForSelector(".room-link.current");
+ok(new URL(boss.url()).searchParams.get("room") === "general", "superuser off sends boss back to a room they're in");
+ok(!(await boss.textContent("#rooms-panel")).includes("superuser"), "superuser off: the DM is gone from boss's sidebar");
+
+// An observer in only one non-general room lands there, with no failed requests.
+await api("DELETE", "/admin/rooms/1/members/obs", { cookie: "tok-boss" });
+const solo = await pageAs("tok-obs");
+await solo.goto(BASE + "/");
+await solo.waitForSelector(".room-link.current");
+ok(new URL(solo.url()).searchParams.get("room") === "ops", "an observer not in general lands in a room they can read");
+ok(!(await solo.textContent("#rooms-panel")).includes("#general"), "general isn't listed for them");
+await api("PUT", "/admin/rooms/1/members/obs", { cookie: "tok-boss", body: { role: "member" } });
+
+for (const [n, p] of [["obs", obs], ["boss", boss], ["solo", solo]]) ok(p.errors.length === 0, `no script errors on ${n}'s page ${p.errors.join(" | ")}`);
+await browser.close();
+process.exit(fails ? 1 : 0);

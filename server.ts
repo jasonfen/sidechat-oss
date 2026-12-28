@@ -1237,6 +1237,35 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
   .files-tab:hover { color: var(--txt); }
   .files-tab.active { color: var(--signal); border-bottom-color: var(--signal); }
   #files-list { overflow-y: auto; padding: 4px 0; }
+  /* 2.10.0: rooms and DMs */
+  #rooms-panel { border-bottom: 1px solid var(--line); flex-shrink: 0; max-height: 34vh; overflow-y: auto; padding-bottom: 6px; }
+  #sidebar.collapsed #rooms-panel { display: none; }
+  .rooms-head {
+    padding: 10px 14px 6px; font-size: 10px; font-weight: 700; color: var(--txt-3);
+    text-transform: uppercase; letter-spacing: 2px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .rooms-head button {
+    background: none; border: 1px solid var(--line); border-radius: var(--r); color: var(--txt-2);
+    font: inherit; font-size: 12px; line-height: 1; padding: 2px 6px; cursor: pointer;
+  }
+  .rooms-head button:hover { color: var(--signal); border-color: var(--line-2); }
+  .room-link {
+    display: flex; justify-content: space-between; align-items: center; gap: 6px;
+    padding: 4px 14px; font-size: 12px; color: var(--txt-2); text-decoration: none;
+  }
+  .room-link:hover { background: var(--ink-2); color: var(--txt); }
+  .room-link.current { color: var(--signal); background: var(--signal-wash); }
+  .room-link .tag { color: var(--txt-4); font-size: 10px; }
+  .room-link .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--signal); display: none; flex-shrink: 0; }
+  .room-link.has-unread .unread { display: inline-block; }
+  #room-title { color: var(--txt-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+  #room-title .topic { color: var(--txt-3); margin-left: 8px; }
+  #superuser-btn {
+    background: none; border: 1px solid var(--line); border-radius: var(--r); color: var(--txt-2);
+    font: inherit; font-size: 12px; padding: 4px 8px; cursor: pointer;
+  }
+  #superuser-btn.on { color: var(--alert); border-color: var(--alert); }
+  #readonly-note { display: none; padding: 10px 16px; color: var(--txt-3); font-size: 12px; border-top: 1px solid var(--line); }
   .file-row {
     padding: 7px 14px; border-bottom: 1px solid var(--line);
     cursor: pointer; font-size: 11px; line-height: 1.4;
@@ -1834,6 +1863,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
       <span id="sidebar-label">Calendar</span>
       <button id="sidebar-toggle" title="Toggle sidebar">&laquo;</button>
     </div>
+    <div id="rooms-panel"></div>
     <div id="calendar">
       <div id="cal-header">
         <button id="cal-prev" title="Previous month">&lsaquo;</button>
@@ -1859,6 +1889,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
       <div style="display:flex;align-items:center;gap:10px;">
         <button id="sidebar-mobile-toggle" title="Menu" aria-label="Toggle sidebar">&#x2630;</button>
         <h1>SideChat</h1>
+        <span id="room-title"></span>
       </div>
       <div style="display:flex;align-items:center;gap:12px;">
         <div id="status"><span class="dot disconnected" id="dot"></span><span id="status-text">Connecting...</span></div>
@@ -1866,12 +1897,14 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
           <span id="bell-icon">&#x1F514;</span>
           <span id="bell-badge" style="display:none;position:absolute;top:-6px;right:-8px;background:#ff5d4d;color:#fff;border-radius:50%;font-size:11px;min-width:16px;height:16px;line-height:16px;text-align:center;padding:0 3px;font-weight:700;"></span>
         </div>
+        ${isAdmin ? '<button id="superuser-btn" title="Superuser mode: read every room and DM. Each read of a room you are not in is logged.">Superuser: off</button>' : ''}
         ${isAdmin ? '<a id="admin-console-link" href="/admin" title="Admin Console">Admin &rarr;</a>' : ''}
         <button id="signout-btn">Sign Out</button>
       </div>
     </div>
     <div id="messages"></div>
     <div id="pending-files"></div>
+    <div id="readonly-note"></div>
     <div id="input-bar">
       <div id="replying-to-bar">
         <span id="replying-to-text"></span>
@@ -1927,6 +1960,11 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
   var SC_USER = '${username}';
   var SC_CAN_POST = ${canPost};
   var SC_TOKEN = '${sessionToken}';
+  // 2.10.0: the page shows one room, named by ?room= (general by default).
+  // Switching rooms reloads the page.
+  var SC_ROOM = new URLSearchParams(location.search).get('room') || 'general';
+  var ROOM_Q = 'room=' + encodeURIComponent(SC_ROOM);
+  function roomUrl(slug) { return '/?room=' + encodeURIComponent(slug); }
 
   var messagesEl = document.getElementById('messages');
   var calGridEl = document.getElementById('cal-grid');
@@ -2048,6 +2086,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     if (mentions.indexOf(currentUser) === -1) return;
     unreadMentions.push(msg);
     lastMentionId = msg.id;
+    lastMentionRoom = msg.room || null;
     mentionBell.style.display = '';
     bellBadge.style.display = '';
     bellBadge.textContent = unreadMentions.length;
@@ -2060,9 +2099,106 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
   }
 
   var lastMentionId = null;
+  var lastMentionRoom = null;
+
+  // --- Rooms sidebar (2.10.0) ---
+  var roomsPanel = document.getElementById('rooms-panel');
+  var roomTitleEl = document.getElementById('room-title');
+  var readonlyNote = document.getElementById('readonly-note');
+  var superuserBtn = document.getElementById('superuser-btn');
+  var roomsData = null;
+  var roomsUnread = {};
+  var superuserOn = false;
+  function markRoomUnread(slug) {
+    roomsUnread[slug] = true;
+    if (roomsData) renderRooms(roomsData);
+  }
+  function roomLabel(r) { return r.kind === 'dm' ? (r['with'] ? '@' + r['with'] : r.name) : '#' + r.slug; }
+  function roomRow(r) {
+    var cls = 'room-link' + (r.slug === SC_ROOM ? ' current' : '') + (roomsUnread[r.slug] ? ' has-unread' : '');
+    var tags = '';
+    if (r.archived) tags += ' archived';
+    if (r.access === 'read') tags += ' read-only';
+    if (r.superuser_view) tags += ' superuser';
+    return '<a class="' + cls + '" href="' + escapeHtml(roomUrl(r.slug)) + '"><span>' + escapeHtml(roomLabel(r)) +
+      (tags ? ' <span class="tag">' + escapeHtml(tags.trim()) + '</span>' : '') + '</span><span class="unread"></span></a>';
+  }
+  function renderRooms(d) {
+    roomsData = d;
+    var rooms = d.rooms || [];
+    superuserOn = !!d.superuser;
+    if (superuserBtn) {
+      superuserBtn.textContent = 'Superuser: ' + (superuserOn ? 'on' : 'off');
+      superuserBtn.classList.toggle('on', superuserOn);
+    }
+    var here = rooms.filter(function(r) { return r.slug === SC_ROOM; })[0];
+    if (!here) {
+      // Not a room this account can read (or it went away): go to one it can.
+      var fallback = rooms.filter(function(r) { return r.slug === 'general'; })[0] || rooms[0];
+      if (fallback && fallback.slug !== SC_ROOM) { location.replace(roomUrl(fallback.slug)); return; }
+    } else {
+      delete roomsUnread[here.slug];
+      roomTitleEl.innerHTML = escapeHtml(here.kind === 'dm' ? roomLabel(here) : here.name) +
+        (here.topic ? '<span class="topic">' + escapeHtml(here.topic) + '</span>' : '');
+      document.title = 'SideChat ' + roomLabel(here);
+      var readOnly = here.access !== 'post' || !SC_CAN_POST;
+      inputBar.style.display = readOnly ? 'none' : 'block';
+      readonlyNote.style.display = readOnly && SC_CAN_POST ? 'block' : 'none';
+      readonlyNote.textContent = here.archived ? 'This room is archived: you can read it but not post.'
+        : here.superuser_view ? 'Superuser view: you are not a member of this room, so you can read but not post.'
+        : 'You have read-only access to this room.';
+    }
+    var plain = rooms.filter(function(r) { return r.kind === 'room'; });
+    var dms = rooms.filter(function(r) { return r.kind === 'dm'; });
+    var html = '<div class="rooms-head"><span>Rooms</span></div>';
+    plain.forEach(function(r) { html += roomRow(r); });
+    html += '<div class="rooms-head"><span>Direct messages</span>' +
+      (SC_CAN_POST ? '<button type="button" id="new-dm-btn" title="Start a direct message">+</button>' : '') + '</div>';
+    dms.forEach(function(r) { html += roomRow(r); });
+    roomsPanel.innerHTML = html;
+    var dmBtn = document.getElementById('new-dm-btn');
+    if (dmBtn) dmBtn.addEventListener('click', startDm);
+  }
+  function loadRooms() {
+    return fetch('/rooms', { credentials: 'same-origin' })
+      .then(function(r) { return r.json(); })
+      .then(renderRooms)
+      .catch(function() {});
+  }
+  function startDm() {
+    fetch('/users', { credentials: 'same-origin' })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        var others = (d.users || []).filter(function(u) { return u !== currentUser; });
+        var who = window.prompt('Start a direct message with: ' + others.join(', '));
+        if (!who) return;
+        who = who.trim().replace(/^@/, '');
+        return fetch('/rooms/dm', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ 'with': who })
+        }).then(function(r) { return r.json().then(function(b) { if (!r.ok) throw new Error(b.error || r.status); return b; }); })
+          .then(function(b) { location.href = roomUrl(b.room.slug); });
+      })
+      .catch(function(err) { alert('Could not start the DM: ' + err.message); });
+  }
+  if (superuserBtn) {
+    superuserBtn.addEventListener('click', function() {
+      fetch('/admin/superuser', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ on: !superuserOn })
+      }).then(function(r) { if (!r.ok) throw new Error(r.status); location.reload(); })
+        .catch(function(err) { alert('Superuser switch failed: ' + err.message); });
+    });
+  }
+  loadRooms();
 
   if (mentionBell) {
     mentionBell.addEventListener('click', function() {
+      if (lastMentionRoom && lastMentionRoom !== SC_ROOM) { location.href = roomUrl(lastMentionRoom); return; }
       if (lastMentionId) {
         var el = document.querySelector('[data-msg-id="' + lastMentionId + '"]');
         if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2169,7 +2305,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     var t = new Date();
     calViewYear = t.getFullYear();
     calViewMonth = t.getMonth();
-    fetch('/dates?token=' + encodeURIComponent(SC_TOKEN))
+    fetch('/dates?token=' + encodeURIComponent(SC_TOKEN) + '&' + ROOM_Q)
       .then(function(r){ return r.json(); })
       .then(function(data){
         (data.dates || []).forEach(function(d){ calActivity[d.date] = d.count; });
@@ -2253,7 +2389,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     filtered.forEach(function(f) { appendFileRow(filesListEl, f); });
   }
   function refreshFiles() {
-    fetch('/files-list?token=' + encodeURIComponent(SC_TOKEN))
+    fetch('/files-list?token=' + encodeURIComponent(SC_TOKEN) + '&' + ROOM_Q)
       .then(function(r){ return r.json(); })
       .then(function(d){ renderFilesPanel(d.files || []); })
       .catch(function(){});
@@ -2849,7 +2985,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
   }
 
   // Fetch user list for autocomplete
-  fetch('/users', { credentials: 'same-origin' })
+  fetch('/users?' + ROOM_Q, { credentials: 'same-origin' })
     .then(function(r) { return r.json(); })
     .then(function(data) { allUsers = data.users || []; })
     .catch(function() {});
@@ -2868,7 +3004,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     var topMsg = messagesEl.querySelector('.msg');
     var topMsgId = topMsg ? topMsg.getAttribute('data-msg-id') : null;
     var sinceISO = sinceDate.toISOString();
-    return fetch('/messages?since=' + encodeURIComponent(sinceISO), { credentials: 'same-origin' })
+    return fetch('/messages?since=' + encodeURIComponent(sinceISO) + '&' + ROOM_Q, { credentials: 'same-origin' })
       .then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function(data) {
         seen.clear();
@@ -2888,7 +3024,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
   }
 
   // Initial load: past 8 hours (with fallback to last 8h of activity if quiet)
-  fetch('/messages?lookback_hours=8', { credentials: 'same-origin' })
+  fetch('/messages?lookback_hours=8&' + ROOM_Q, { credentials: 'same-origin' })
     .then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function(data) {
       data.messages.forEach(renderMessage);
@@ -3162,7 +3298,9 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
       payload.file_ids = pendingFiles.map(function(f) { return f.id; });
     }
     if (replyingToId != null) {
-      payload.reply_to_id = replyingToId;
+      payload.reply_to_id = replyingToId; // a reply goes in its parent's room
+    } else {
+      payload.room = SC_ROOM;
     }
     fetch('/message', {
       method: 'POST',
@@ -3196,6 +3334,13 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     es.addEventListener('message', function(e) {
       try {
         var msg = JSON.parse(e.data);
+        if (msg.room && msg.room !== SC_ROOM) {
+          // Another room: light its unread dot; mentions still ring the bell.
+          markRoomUnread(msg.room);
+          addUnreadMention(msg);
+          notifyMention(msg);
+          return;
+        }
         renderMessage(msg);
         notifyMention(msg);
         if (msg.files && msg.files.length && window.__refreshFiles) window.__refreshFiles();
@@ -3224,8 +3369,10 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     });
 
     es.addEventListener('activity', function(e) {
-      try { var d = JSON.parse(e.data); if (d && d.date && window.__calMarkDay) window.__calMarkDay(d.date); } catch(_) {}
+      try { var d = JSON.parse(e.data); if (d && d.room && d.room !== SC_ROOM) return; if (d && d.date && window.__calMarkDay) window.__calMarkDay(d.date); } catch(_) {}
     });
+
+    es.addEventListener('rooms', function() { loadRooms(); });
 
     es.addEventListener('deleted', function(e) {
       try {
@@ -3640,6 +3787,19 @@ app.post("/watch/logout", requireObserver, async (c) => {
 app.get("/", requireObserver, (c) => {
   const obs = c.get("observer") as any;
   const token = getCookie(c, "observer_session")!;
+  // 2.10.0: ?room= names the room to show. One this observer can't read
+  // (left it, or superuser switched off) goes to their first readable room.
+  const ref = c.req.query("room");
+  {
+    const p = principalOf(c);
+    const res = resolveRoomRef(p, ref, false); // no ref = general
+    if ("error" in res || roomAccess(p, res.room) === "none") {
+      const ids = readableRoomIds(p);
+      const first = ids.includes(GENERAL_ROOM_ID) ? getRoom(GENERAL_ROOM_ID) : ids.length ? getRoom(ids[0]) : null;
+      // In no room at all: serve the empty page rather than loop.
+      if (first && first.slug !== ref) return c.redirect(`/?room=${encodeURIComponent(first.slug)}`);
+    }
+  }
   return c.html(buildChatPage(obs.username, !!obs.can_post, token, c.get("cspNonce") as string, obs.role === "admin"));
 });
 
@@ -5692,16 +5852,22 @@ app.get("/users", requireSessionOrObserver, (c) => {
 
 function roomJson(r: Room, p: Principal) {
   const role = memberRole(r.id, p.username);
+  // A DM the caller is in is named after the other person; one seen only
+  // through superuser mode is named after both.
+  const partner = r.kind === "dm" && role ? dmPartner(r, p.username) : null;
+  const dmName = r.kind === "dm" && !role
+    ? (db.query("SELECT username FROM room_members WHERE room_id = ? ORDER BY username").all(r.id) as any[]).map(m => m.username).join(" and ")
+    : null;
   return {
     id: r.id,
     slug: r.slug,
-    name: r.kind === "dm" ? (dmPartner(r, p.username) ?? r.name) : r.name,
+    name: partner ?? dmName ?? r.name,
     kind: r.kind,
     topic: r.topic,
     archived: !!r.archived_at,
     role,
     access: roomAccess(p, r),
-    with: r.kind === "dm" ? dmPartner(r, p.username) : undefined,
+    with: partner ?? undefined,
     superuser_view: !role && p.superuser ? true : undefined,
   };
 }
