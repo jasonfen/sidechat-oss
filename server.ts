@@ -133,6 +133,68 @@ try { db.exec("ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'full
 try { db.exec("ALTER TABLE clients ADD COLUMN auto_mention_replies_to_me INTEGER NOT NULL DEFAULT 1"); } catch {}
 try { db.exec("ALTER TABLE observers ADD COLUMN auto_mention_replies_to_me INTEGER NOT NULL DEFAULT 1"); } catch {}
 
+// 2.9.0: rooms. Every message belongs to one room, and a principal sees a
+// room only if they are in room_members (or are an admin in superuser mode).
+// kind 'dm' is a two-member room. Room 1 is `general`; adding the column with
+// DEFAULT 1 puts every existing message there.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS rooms (
+    id          INTEGER PRIMARY KEY,
+    slug        TEXT NOT NULL UNIQUE,
+    name        TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK(kind IN ('room', 'dm')),
+    topic       TEXT,
+    created_by  TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    archived_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS room_members (
+    room_id  INTEGER NOT NULL REFERENCES rooms(id),
+    username TEXT NOT NULL,
+    role     TEXT NOT NULL CHECK(role IN ('member', 'reader')),
+    added_by TEXT NOT NULL,
+    added_at TEXT NOT NULL,
+    PRIMARY KEY (room_id, username)
+  );
+  CREATE INDEX IF NOT EXISTS room_members_username ON room_members(username);
+`);
+try { db.exec("ALTER TABLE messages ADD COLUMN room_id INTEGER NOT NULL DEFAULT 1"); } catch {}
+db.exec("CREATE INDEX IF NOT EXISTS messages_room ON messages(room_id, id)");
+try { db.exec("ALTER TABLE observer_sessions ADD COLUMN superuser INTEGER NOT NULL DEFAULT 0"); } catch {}
+
+// One-time (2.9.0): create `general` and put every active principal in it,
+// so nothing changes for anyone until an admin makes more rooms.
+try {
+  const markerKey = "migration_markers.rooms_v2_9_0";
+  if (!db.query("SELECT 1 FROM settings WHERE key = ?").get(markerKey)) {
+    const ts = new Date().toISOString();
+    let members = 0;
+    db.transaction(() => {
+      db.run(
+        "INSERT OR IGNORE INTO rooms (id, slug, name, kind, created_by, created_at) VALUES (1, 'general', 'General', 'room', 'system', ?)",
+        [ts]
+      );
+      const names = new Set<string>([
+        ...(db.query("SELECT name FROM clients WHERE status = 'active'").all() as any[]).map(r => r.name as string),
+        ...(db.query("SELECT username FROM observers WHERE status = 'active'").all() as any[]).map(r => r.username as string),
+        Bun.env.ADMIN_USER ?? "admin",
+      ]);
+      const ins = db.prepare(
+        "INSERT OR IGNORE INTO room_members (room_id, username, role, added_by, added_at) VALUES (1, ?, 'member', 'system', ?)"
+      );
+      for (const n of names) members += ins.run(n, ts).changes;
+      const count = (db.query("SELECT COUNT(*) AS n FROM messages WHERE room_id != 1").get() as { n: number }).n;
+      db.run("INSERT INTO settings (key, value) VALUES (?, ?)", [
+        markerKey,
+        JSON.stringify({ completed_at: ts, general_members: members, messages_outside_general: count }),
+      ]);
+    })();
+    console.log(`[migration] rooms_v2_9_0: created general with ${members} members`);
+  }
+} catch (err) {
+  console.error("[migration] rooms_v2_9_0 failed:", err);
+}
+
 // One-time backfill (2.6.4): mark all pre-2.4.0 messages as `read` for every
 // active client/observer. The 2.4.0 migration (af7b1db) built the receipt
 // table and backfilled messages but did NOT retroactively mark anyone's
@@ -193,6 +255,8 @@ const MCP_SCOPE_ALLOWED: Array<{ method: string; pattern: RegExp }> = [
   { method: "POST",   pattern: /^\/messages\/[^\/]+\/engaged$/ },
   { method: "POST",   pattern: /^\/messages\/[^\/]+\/delivered$/ },
   { method: "GET",    pattern: /^\/users$/ },
+  { method: "GET",    pattern: /^\/rooms$/ },
+  { method: "POST",   pattern: /^\/rooms\/dm$/ },
   { method: "GET",    pattern: /^\/version$/ },
   { method: "GET",    pattern: /^\/health$/ },
   { method: "GET",    pattern: /^\/events$/ },
@@ -466,6 +530,12 @@ function logEvent(event: string, fields: Record<string, unknown> = {}): void {
         );
         logEvent("admin.bootstrap.restored", { username: ADMIN_USER, action: "inserted_new" });
       }
+      // Rooms (2.9.0): the restored admin starts in general (room 1). Inline
+      // because the room helpers are defined further down.
+      db.run(
+        "INSERT OR IGNORE INTO room_members (room_id, username, role, added_by, added_at) VALUES (1, ?, 'member', 'system', ?)",
+        [ADMIN_USER, new Date().toISOString()]
+      );
     })();
   }
 }
@@ -597,6 +667,8 @@ interface Message {
   files?: FileAttachment[];
   reply_to_id?: number | null;
   reply_count?: number;
+  room?: string;     // room slug (2.9.0)
+  room_id?: number;
 }
 
 // 2.4.0 retired: the in-memory `messages` array and the
@@ -615,10 +687,157 @@ let authAttemptsFailedTotal = 0;
 let messagesPostedTotal = 0;
 let fileUploadsTotal = 0;
 
-function parseMentions(content: string): string[] {
-  const botNames = (db.query("SELECT name FROM clients WHERE status = 'active'").all() as any[]).map(r => r.name);
-  const observerNames = (db.query("SELECT username FROM observers WHERE status = 'active'").all() as any[]).map(r => r.username);
-  const allUsernames = [...botNames, ...observerNames, ADMIN_USER];
+// --- Rooms (2.9.0) ---
+
+const GENERAL_ROOM_ID = 1;
+
+interface Room {
+  id: number;
+  slug: string;
+  name: string;
+  kind: "room" | "dm";
+  topic: string | null;
+  created_by: string;
+  created_at: string;
+  archived_at: string | null;
+}
+
+// Who is asking. superuser = an admin who switched on superuser mode, which
+// lets them read every room and DM.
+interface Principal { username: string; admin: boolean; superuser: boolean }
+
+type RoomAccess = "none" | "read" | "post";
+
+function getRoom(id: number): Room | null {
+  return (db.query("SELECT * FROM rooms WHERE id = ?").get(id) as Room) ?? null;
+}
+
+function getRoomBySlug(slug: string): Room | null {
+  return (db.query("SELECT * FROM rooms WHERE slug = ?").get(slug) as Room) ?? null;
+}
+
+function memberRole(roomId: number, username: string): "member" | "reader" | null {
+  const r = db.query("SELECT role FROM room_members WHERE room_id = ? AND username = ?").get(roomId, username) as { role: "member" | "reader" } | null;
+  return r?.role ?? null;
+}
+
+// The single access rule. member → post, reader → read, archived → at most
+// read, superuser → at least read everywhere.
+function roomAccess(p: Principal, room: Room | number | null): RoomAccess {
+  const r = typeof room === "number" ? getRoom(room) : room;
+  if (!r || !p.username) return "none";
+  const role = memberRole(r.id, p.username);
+  let a: RoomAccess = role === "member" ? "post" : role === "reader" ? "read" : "none";
+  if (a === "none" && p.superuser) a = "read";
+  if (a === "post" && r.archived_at) a = "read";
+  return a;
+}
+
+function readableRoomIds(p: Principal): number[] {
+  if (p.superuser) return (db.query("SELECT id FROM rooms").all() as any[]).map(r => r.id as number);
+  return (db.query("SELECT room_id FROM room_members WHERE username = ?").all(p.username) as any[]).map(r => r.room_id as number);
+}
+
+function roomIdOfMessage(id: number): number | null {
+  const r = db.query("SELECT room_id FROM messages WHERE id = ?").get(id) as { room_id: number } | null;
+  return r?.room_id ?? null;
+}
+
+function roomSlugMap(): Map<number, string> {
+  return new Map((db.query("SELECT id, slug FROM rooms").all() as any[]).map(r => [r.id as number, r.slug as string]));
+}
+
+function activePrincipalNames(): Set<string> {
+  return new Set<string>([
+    ...(db.query("SELECT name FROM clients WHERE status = 'active'").all() as any[]).map(r => r.name as string),
+    ...(db.query("SELECT username FROM observers WHERE status = 'active'").all() as any[]).map(r => r.username as string),
+    ADMIN_USER,
+  ]);
+}
+
+function addRoomMember(roomId: number, username: string, role: "member" | "reader", addedBy: string): void {
+  db.run(
+    `INSERT INTO room_members (room_id, username, role, added_by, added_at) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT(room_id, username) DO UPDATE SET role = excluded.role`,
+    [roomId, username, role, addedBy, new Date().toISOString()]
+  );
+}
+
+// New principals start in `general` (Jason 2026-12-27: nothing changes until
+// an admin makes more rooms). An existing row, e.g. a reader, is left alone.
+function joinGeneral(username: string, addedBy: string): void {
+  db.run(
+    "INSERT OR IGNORE INTO room_members (room_id, username, role, added_by, added_at) VALUES (?, ?, 'member', ?, ?)",
+    [GENERAL_ROOM_ID, username, addedBy, new Date().toISOString()]
+  );
+}
+
+function dmSlug(a: string, b: string): string {
+  const [x, y] = [a, b].sort();
+  return `dm:${x}:${y}`;
+}
+
+// The DM between a and b, created on first use. Both are members.
+function ensureDm(a: string, b: string): Room {
+  const slug = dmSlug(a, b);
+  const existing = getRoomBySlug(slug);
+  if (existing) return existing;
+  db.transaction(() => {
+    db.run(
+      "INSERT OR IGNORE INTO rooms (slug, name, kind, created_by, created_at) VALUES (?, ?, 'dm', ?, ?)",
+      [slug, slug, a, new Date().toISOString()]
+    );
+    const room = getRoomBySlug(slug)!;
+    addRoomMember(room.id, a, "member", a);
+    addRoomMember(room.id, b, "member", a);
+  })();
+  const room = getRoomBySlug(slug)!;
+  logEvent("room.dm_created", { room_id: room.id, created_by: a, with: b });
+  notifyRoomsChanged([a, b]);
+  return room;
+}
+
+function dmPartner(room: Room, me: string): string | null {
+  if (room.kind !== "dm") return null;
+  const r = db.query("SELECT username FROM room_members WHERE room_id = ? AND username != ? LIMIT 1").get(room.id, me) as { username: string } | null;
+  return r?.username ?? null;
+}
+
+// Resolve a room reference: undefined → general, an id, a slug ("#" optional),
+// or "@user" for the DM with that user (created only when create is set).
+function resolveRoomRef(p: Principal, ref: unknown, create: boolean): { room: Room } | { error: string; status: 400 | 404 } {
+  if (ref == null || ref === "") return { room: getRoom(GENERAL_ROOM_ID)! };
+  if (typeof ref === "number" || (typeof ref === "string" && /^\d+$/.test(ref))) {
+    const r = getRoom(Number(ref));
+    return r ? { room: r } : { error: "Room not found", status: 404 };
+  }
+  if (typeof ref !== "string") return { error: "room must be a slug, an id or @username", status: 400 };
+  if (ref.startsWith("@")) {
+    const other = ref.slice(1);
+    if (!other || other === p.username) return { error: "A DM needs another participant", status: 400 };
+    if (!activePrincipalNames().has(other)) return { error: `No active user named ${other}`, status: 404 };
+    if (create) return { room: ensureDm(p.username, other) };
+    const r = getRoomBySlug(dmSlug(p.username, other));
+    return r ? { room: r } : { error: "Room not found", status: 404 };
+  }
+  const r = getRoomBySlug(ref.replace(/^#/, ""));
+  return r ? { room: r } : { error: "Room not found", status: 404 };
+}
+
+// Superuser reads of rooms the admin is not in are logged, one line each.
+function auditSuperuserRead(p: Principal, room: Room, path: string): void {
+  if (p.superuser && !memberRole(room.id, p.username)) {
+    logEvent("superuser.read", { admin: p.username, room_id: room.id, room: room.slug, path });
+  }
+}
+
+// Mentions resolve only against the room's members with role 'member':
+// readers can't reply, and non-members never see the room.
+function parseMentions(content: string, roomId: number = GENERAL_ROOM_ID): string[] {
+  const active = activePrincipalNames();
+  const allUsernames = (db.query("SELECT username FROM room_members WHERE room_id = ? AND role = 'member'").all(roomId) as any[])
+    .map(r => r.username as string)
+    .filter(u => active.has(u));
   return allUsernames.filter(username => {
     const escaped = username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`@${escaped}\\b`, "i").test(content);
@@ -676,7 +895,7 @@ async function deliverWebhooks(msg: Message) {
           "INSERT OR IGNORE INTO message_receipts (message_id, username, kind, created_at) VALUES (?, ?, ?, ?)",
           [msg.id, client.name, "delivered", new Date().toISOString()]
         );
-        broadcastEvent("delivered", { id: msg.id, bot: client.name });
+        broadcastEvent("delivered", { id: msg.id, bot: client.name }, msg.room_id ?? GENERAL_ROOM_ID);
         webhookDeliveriesTotal++;
       } else {
         webhookDeliveriesFailedTotal++;
@@ -691,7 +910,15 @@ async function deliverWebhooks(msg: Message) {
 
 // --- SSE Client Management ---
 
-const sseClients = new Set<(event: string, data: any) => void>();
+// 2.9.0: each SSE client remembers who it is, so events go only to clients
+// that can read the event's room. Observers are re-read per event (by session
+// token) so a superuser toggle or a demotion applies to open streams at once.
+interface SseClient {
+  send: (event: string, data: any) => void;
+  username: string;
+  observerToken: string | null; // null for bots
+}
+const sseClients = new Set<SseClient>();
 
 // Per-sender open-connection counter. A runaway or malicious bot that opens
 // dozens of SSE streams can exhaust file descriptors and the 15s heartbeat
@@ -699,8 +926,35 @@ const sseClients = new Set<(event: string, data: any) => void>();
 const sseConnectionsPerSender = new Map<string, number>();
 const MAX_SSE_CONNECTIONS_PER_SENDER = 5;
 
-function broadcastEvent(event: string, data: any) {
-  sseClients.forEach((send) => send(event, data));
+function ssePrincipal(sc: SseClient): Principal {
+  if (!sc.observerToken) return { username: sc.username, admin: false, superuser: false };
+  const s = db.query(
+    `SELECT os.superuser, o.role FROM observer_sessions os JOIN observers o ON o.id = os.observer_id
+     WHERE os.token = ? AND o.status = 'active'`
+  ).get(sc.observerToken) as { superuser: number; role: string } | null;
+  if (!s) return { username: "", admin: false, superuser: false };
+  const admin = s.role === "admin";
+  return { username: sc.username, admin, superuser: admin && s.superuser === 1 };
+}
+
+// roomId: the room the event belongs to. Only clients that can read it get it.
+function broadcastEvent(event: string, data: any, roomId: number) {
+  const room = getRoom(roomId);
+  sseClients.forEach((sc) => {
+    if (roomAccess(ssePrincipal(sc), room) !== "none") sc.send(event, data);
+  });
+}
+
+// Tell these users their room list changed (joined, left, renamed, new DM).
+function notifyRoomsChanged(usernames: string[]) {
+  const set = new Set(usernames);
+  sseClients.forEach((sc) => { if (set.has(sc.username)) sc.send("rooms", { changed: true }); });
+}
+
+// Superuser mode changes the room list of every room, so admins' open
+// streams get told too.
+function notifyAdminsRoomsChanged() {
+  sseClients.forEach((sc) => { if (sc.observerToken && ssePrincipal(sc).admin) sc.send("rooms", { changed: true }); });
 }
 
 // --- Archive & Snapshot ---
@@ -709,9 +963,12 @@ const ARCHIVE_DIR = Bun.env.ARCHIVE_DIR ?? "/var/sidechat/archives";
 const ARCHIVE_INTERVAL_MS = 15 * 60 * 1000;
 let lastArchivedId = 0;
 
-function todayLogPath(): string {
+// 2.9.0: one file per room per day. `general` keeps the old <date>.md name;
+// other rooms are <date>-<slug>.md (":" in DM slugs becomes "-").
+function todayLogPath(slug: string): string {
   const date = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
-  return `${ARCHIVE_DIR}/${date}.md`;
+  if (slug === "general") return `${ARCHIVE_DIR}/${date}.md`;
+  return `${ARCHIVE_DIR}/${date}-${slug.replace(/[^A-Za-z0-9_-]/g, "-")}.md`;
 }
 
 // 2.4.0: writeArchive now sources from SQLite. No snapshot write — the
@@ -720,35 +977,42 @@ function todayLogPath(): string {
 async function writeArchive() {
   const newMessages = db
     .query(
-      "SELECT id, timestamp, sender, content, reply_to_id FROM messages WHERE id > ? ORDER BY id"
+      "SELECT id, timestamp, sender, content, reply_to_id, room_id FROM messages WHERE id > ? ORDER BY id"
     )
-    .all(lastArchivedId) as Array<{ id: number; timestamp: string; sender: string; content: string; reply_to_id: number | null }>;
+    .all(lastArchivedId) as Array<{ id: number; timestamp: string; sender: string; content: string; reply_to_id: number | null; room_id: number }>;
   if (newMessages.length === 0) return;
 
-  const filepath = todayLogPath();
-  const lines: string[] = [];
-
-  const file = Bun.file(filepath);
-  if (!(await file.exists())) {
-    const date = new Date().toISOString().slice(0, 10);
-    lines.push(`# SideChat Log — ${date}`, "", "---", "");
-  }
-
+  const slugs = roomSlugMap();
+  const byRoom = new Map<string, typeof newMessages>();
   for (const msg of newMessages) {
-    const time = msg.timestamp.split("T")[1]?.split(".")[0] ?? msg.timestamp;
-    const replyPrefix = msg.reply_to_id ? ` ↪#${msg.reply_to_id}` : "";
-    lines.push(`**[${time}] ${msg.sender}**${replyPrefix}`);
-    lines.push(msg.content);
-    lines.push("");
-    lines.push("---");
-    lines.push("");
+    const slug = slugs.get(msg.room_id) ?? "general";
+    if (!byRoom.has(slug)) byRoom.set(slug, []);
+    byRoom.get(slug)!.push(msg);
   }
 
   try {
-    const existing = (await file.exists()) ? await file.text() : "";
-    await Bun.write(filepath, existing + lines.join("\n"));
+    for (const [slug, msgs] of byRoom) {
+      const filepath = todayLogPath(slug);
+      const lines: string[] = [];
+      const file = Bun.file(filepath);
+      if (!(await file.exists())) {
+        const date = new Date().toISOString().slice(0, 10);
+        lines.push(slug === "general" ? `# SideChat Log — ${date}` : `# SideChat Log — ${slug} — ${date}`, "", "---", "");
+      }
+      for (const msg of msgs) {
+        const time = msg.timestamp.split("T")[1]?.split(".")[0] ?? msg.timestamp;
+        const replyPrefix = msg.reply_to_id ? ` ↪#${msg.reply_to_id}` : "";
+        lines.push(`**[${time}] ${msg.sender}**${replyPrefix}`);
+        lines.push(msg.content);
+        lines.push("");
+        lines.push("---");
+        lines.push("");
+      }
+      const existing = (await file.exists()) ? await file.text() : "";
+      await Bun.write(filepath, existing + lines.join("\n"));
+      console.log(`Archive appended ${msgs.length} messages to ${filepath}`);
+    }
     lastArchivedId = newMessages[newMessages.length - 1].id;
-    console.log(`Archive appended ${newMessages.length} messages to ${filepath}`);
   } catch (err) {
     console.error(`Archive failed: ${err}`);
   }
@@ -3406,6 +3670,10 @@ app.get("/metrics", (c) => {
     "# TYPE sidechat_messages_total gauge",
     `sidechat_messages_total ${(db.query("SELECT COUNT(*) as n FROM messages").get() as { n: number }).n}`,
     "",
+    "# HELP sidechat_rooms_total Rooms by kind (room or dm), archived included",
+    "# TYPE sidechat_rooms_total gauge",
+    ...(["room", "dm"].map(k => `sidechat_rooms_total{kind="${k}"} ${(db.query("SELECT COUNT(*) AS n FROM rooms WHERE kind = ?").get(k) as { n: number }).n}`)),
+    "",
     "# HELP sidechat_sse_clients_active Active SSE connections",
     "# TYPE sidechat_sse_clients_active gauge",
     `sidechat_sse_clients_active ${sseClients.size}`,
@@ -3767,6 +4035,44 @@ app.get("/install/:script", async (c) => {
 
 // --- Session Auth Middleware ---
 
+// The principal behind a request, after any of the auth middlewares. An admin
+// is in superuser mode only if their own session switched it on.
+function principalOf(c: Context): Principal {
+  const client = c.get("client") as any;
+  if (client) return { username: client.name, admin: false, superuser: false };
+  const o = c.get("observer") as any;
+  if (o) {
+    const admin = o.role === "admin";
+    return { username: o.username, admin, superuser: admin && o.superuser === 1 };
+  }
+  return { username: "", admin: false, superuser: false };
+}
+
+// For list reads: "room_id IN (…)" for ?room= (which must be readable) or,
+// without it, every room the caller can read.
+function roomScope(c: Context): { sql: string; params: number[] } | Response {
+  const p = principalOf(c);
+  const ref = c.req.query("room");
+  let ids: number[];
+  if (ref) {
+    const res = resolveRoomRef(p, ref, false);
+    if ("error" in res || roomAccess(p, res.room) === "none") return c.json({ error: "Room not found" }, 404);
+    auditSuperuserRead(p, res.room, c.req.path);
+    ids = [res.room.id];
+  } else {
+    ids = readableRoomIds(p);
+  }
+  if (ids.length === 0) return { sql: "0", params: [] };
+  return { sql: `room_id IN (${ids.map(() => "?").join(",")})`, params: ids };
+}
+
+// Access to one message through its room. null = no such message.
+function messageAccess(c: Context, id: number): RoomAccess | null {
+  const roomId = roomIdOfMessage(id);
+  if (roomId == null) return null;
+  return roomAccess(principalOf(c), roomId);
+}
+
 function mcpCapAt(session: any): number {
   return Date.parse(session.created_at) + MCP_SESSION_MAX_HOURS * 3600 * 1000;
 }
@@ -3845,7 +4151,7 @@ async function requirePostSession(c: Context, next: Next) {
   const observerToken = getCookie(c, "observer_session");
   if (observerToken) {
     const obsSession = db.query(
-      `SELECT os.*, o.username, o.status, o.can_post
+      `SELECT os.*, o.username, o.status, o.can_post, o.role
        FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
        WHERE os.token = ? AND o.status = 'active'`
@@ -3888,7 +4194,7 @@ async function requireSessionOrObserver(c: Context, next: Next) {
     }
     // Check observer sessions (token passed as query param for SSE)
     const obsSession = db.query(
-      `SELECT os.*, o.username, o.status, o.can_post
+      `SELECT os.*, o.username, o.status, o.can_post, o.role
        FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
        WHERE os.token = ? AND o.status = 'active'`
@@ -3906,7 +4212,7 @@ async function requireSessionOrObserver(c: Context, next: Next) {
   const cookieToken = getCookie(c, "observer_session");
   if (cookieToken) {
     const obsSession = db.query(
-      `SELECT os.*, o.username, o.status, o.can_post
+      `SELECT os.*, o.username, o.status, o.can_post, o.role
        FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
        WHERE os.token = ? AND o.status = 'active'`
@@ -4360,6 +4666,16 @@ app.get("/admin", requireAdmin, (c) => {
     </div>
     <div id="obs-body"></div>
   </div>
+  <div class="section" id="sec-rooms">
+    <h2>Rooms <span class="count" id="rooms-count"></span></h2>
+    <div class="create-form" id="create-room-form">
+      <div class="field"><label>Slug</label><input id="room-slug" type="text" placeholder="ops" /></div>
+      <div class="field"><label>Name</label><input id="room-name" type="text" /></div>
+      <div class="field"><label>Topic</label><input id="room-topic" type="text" /></div>
+      <button class="btn-create" id="room-create-btn">Create Room</button>
+    </div>
+    <div id="rooms-body"></div>
+  </div>
   <div class="section" id="sec-files">
     <h2>File Storage</h2>
     <div id="file-stats" class="empty">Loading...</div>
@@ -4527,11 +4843,116 @@ app.get("/admin", requireAdmin, (c) => {
         renderPending(data.clients.pending);
         renderActive(data.clients.active);
         renderObservers(data.observers);
+        principals = data.clients.active.map(function(c) { return c.name; })
+          .concat(data.observers.filter(function(o) { return o.status === 'active'; }).map(function(o) { return o.username; }));
+        loadRooms();
         renderInstall(data.installURLs || []);
         if (data.fileStorage) renderFileStorage(data.fileStorage);
       })
       .catch(function(e) { toast(e.message, 'error'); });
   }
+  // --- Rooms (2.9.0) ---
+  var principals = [];
+  function roomApi(method, url, body) {
+    return fetch(url, {
+      method: method,
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function(r) {
+      return r.json().then(function(d) { if (!r.ok) throw new Error(d.error || 'Failed'); return d; });
+    });
+  }
+  function roomDo(p) { p.then(loadRooms).catch(function(e) { toast(e.message, 'error'); }); }
+  function loadRooms() {
+    fetch('/admin/rooms', { credentials: 'same-origin' })
+      .then(function(r) { return r.json(); })
+      .then(function(d) { renderRooms(d.rooms || []); })
+      .catch(function(e) { toast(e.message, 'error'); });
+  }
+  function renderRooms(rooms) {
+    var plain = rooms.filter(function(r) { return r.kind === 'room'; });
+    var dms = rooms.filter(function(r) { return r.kind === 'dm'; });
+    document.getElementById('rooms-count').textContent = '(' + plain.length + ' rooms, ' + dms.length + ' DMs)';
+    var html = '';
+    plain.forEach(function(r) {
+      var rid = esc(String(r.id));
+      html += '<div class="room-card" style="border:1px solid #21262d;border-radius:6px;padding:10px;margin:8px 0;">';
+      html += '<div><b>' + esc(r.name) + '</b> <span class="dim">#' + esc(r.slug) + ' &middot; ' + r.message_count + ' messages</span>';
+      if (r.archived) html += ' <span style="color:#f85149;">archived</span>';
+      html += ' <button class="btn" data-room-action="rename" data-room-id="' + rid + '">Rename</button>';
+      html += ' <button class="btn" data-room-action="topic" data-room-id="' + rid + '">Topic</button>';
+      if (r.id !== 1) html += ' <button class="btn" data-room-action="' + (r.archived ? 'unarchive' : 'archive') + '" data-room-id="' + rid + '">' + (r.archived ? 'Unarchive' : 'Archive') + '</button>';
+      html += '</div>';
+      if (r.topic) html += '<div class="dim" style="margin:4px 0;">' + esc(r.topic) + '</div>';
+      html += '<table><tr><th>Member</th><th>Role</th><th></th></tr>';
+      r.members.forEach(function(m) {
+        var u = esc(m.username);
+        html += '<tr><td>' + u + '</td><td><select data-room-role="1" data-room-id="' + rid + '" data-username="' + u + '">';
+        html += '<option value="member"' + (m.role === 'member' ? ' selected' : '') + '>member (read and post)</option>';
+        html += '<option value="reader"' + (m.role === 'reader' ? ' selected' : '') + '>reader (read only)</option></select></td>';
+        html += '<td><button class="btn btn-revoke" data-room-action="remove" data-room-id="' + rid + '" data-username="' + u + '">Remove</button></td></tr>';
+      });
+      html += '</table>';
+      var outside = principals.filter(function(p) { return !r.members.some(function(m) { return m.username === p; }); });
+      if (outside.length) {
+        html += '<div style="margin-top:6px;"><select id="room-add-user-' + rid + '">';
+        outside.forEach(function(p) { html += '<option value="' + esc(p) + '">' + esc(p) + '</option>'; });
+        html += '</select> <select id="room-add-role-' + rid + '"><option value="member">member</option><option value="reader">reader</option></select>';
+        html += ' <button class="btn" data-room-action="add" data-room-id="' + rid + '">Add</button></div>';
+      }
+      html += '</div>';
+    });
+    if (dms.length) {
+      html += '<h3 style="margin-top:12px;">Direct messages</h3><table><tr><th>Between</th><th>Messages</th></tr>';
+      dms.forEach(function(r) {
+        html += '<tr><td>' + esc(r.members.map(function(m) { return m.username; }).join(' and ')) + '</td><td>' + r.message_count + '</td></tr>';
+      });
+      html += '</table>';
+    }
+    document.getElementById('rooms-body').innerHTML = html || '<div class="empty">No rooms</div>';
+  }
+  function roomClick(t) {
+    var act = t.getAttribute('data-room-action');
+    var id = t.getAttribute('data-room-id');
+    var base = '/admin/rooms/' + encodeURIComponent(id);
+    if (act === 'rename') {
+      var name = window.prompt('New room name');
+      if (name) roomDo(roomApi('PATCH', base, { name: name }));
+    } else if (act === 'topic') {
+      var topic = window.prompt('Room topic (empty to clear)');
+      if (topic !== null) roomDo(roomApi('PATCH', base, { topic: topic || null }));
+    } else if (act === 'archive' || act === 'unarchive') {
+      roomDo(roomApi('PATCH', base, { archived: act === 'archive' }));
+    } else if (act === 'remove') {
+      var who = t.getAttribute('data-username');
+      if (window.confirm('Remove ' + who + ' from this room?')) roomDo(roomApi('DELETE', base + '/members/' + encodeURIComponent(who)));
+    } else if (act === 'add') {
+      var user = document.getElementById('room-add-user-' + id).value;
+      var role = document.getElementById('room-add-role-' + id).value;
+      roomDo(roomApi('PUT', base + '/members/' + encodeURIComponent(user), { role: role }));
+    }
+  }
+  document.addEventListener('change', function(e) {
+    var t = e.target;
+    if (!t || !t.getAttribute || !t.getAttribute('data-room-role')) return;
+    var base = '/admin/rooms/' + encodeURIComponent(t.getAttribute('data-room-id'));
+    roomDo(roomApi('PUT', base + '/members/' + encodeURIComponent(t.getAttribute('data-username')), { role: t.value }));
+  });
+  document.getElementById('room-create-btn').addEventListener('click', function() {
+    var slug = document.getElementById('room-slug').value.trim();
+    if (!slug) { toast('Slug required', 'error'); return; }
+    roomApi('POST', '/admin/rooms', {
+      slug: slug,
+      name: document.getElementById('room-name').value.trim() || undefined,
+      topic: document.getElementById('room-topic').value.trim() || undefined
+    }).then(function() {
+      toast('Room #' + slug + ' created');
+      ['room-slug', 'room-name', 'room-topic'].forEach(function(i) { document.getElementById(i).value = ''; });
+      loadRooms();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+
   // Delegated click handler for dynamically generated buttons (CSP-friendly:
   // no inline onclick handlers needed). Buttons declare intent via data-*.
   document.addEventListener('click', function(e) {
@@ -4549,6 +4970,7 @@ app.get("/admin", requireAdmin, (c) => {
       }
       return;
     }
+    if (t.getAttribute('data-room-action')) { roomClick(t); return; }
     if (t.classList.contains('btn-copy')) { copyCmd(t); return; }
     if (t.classList.contains('btn-logout')) {
       fetch('/admin/logout', { method: 'POST', redirect: 'follow' })
@@ -4949,6 +5371,7 @@ app.post("/admin/clients/:fingerprint/approve", requireAdmin, async (c) => {
     "UPDATE clients SET status = 'active', approved_at = ? WHERE fingerprint = ? AND status = 'pending'",
     [new Date().toISOString(), fp]
   );
+  if (row?.name) joinGeneral(row.name, c.get("admin_username") as string);
   logEvent("client.approved", { fingerprint: fp, username: row?.name, admin_session_id: adminSessionIdShort(c.get("admin_session_token") as string) });
   return c.json({ status: "approved" });
 });
@@ -5017,6 +5440,7 @@ app.post("/admin/observers", requireAdmin, async (c) => {
       "UPDATE observers SET password_hash = ?, can_post = ?, status = 'active', last_seen = NULL, last_ip = NULL WHERE id = ?",
       [passwordHash, canPost, existing.id]
     );
+    joinGeneral(body.username, c.get("admin_username") as string);
     logEvent("observer.created", { username: body.username, can_post: canPost === 1, reactivated: true, admin_session_id: adminSid });
     return c.json({ id: existing.id, username: body.username, can_post: canPost === 1 }, 201);
   }
@@ -5025,6 +5449,7 @@ app.post("/admin/observers", requireAdmin, async (c) => {
     "INSERT INTO observers (username, password_hash, can_post, created_at) VALUES (?, ?, ?, ?)",
     [body.username, passwordHash, canPost, new Date().toISOString()]
   );
+  joinGeneral(body.username, c.get("admin_username") as string);
 
   logEvent("observer.created", { username: body.username, can_post: canPost === 1, admin_session_id: adminSid });
   return c.json({ id: Number(result.lastInsertRowid), username: body.username, can_post: canPost === 1 }, 201);
@@ -5181,9 +5606,11 @@ app.post("/admin/settings/files", requireAdmin, async (c) => {
 app.get("/messages/:id/replies", requireSessionOrObserver, (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid message ID" }, 400);
+  const access = messageAccess(c, id);
+  if (!access || access === "none") return c.json({ error: "Message not found" }, 404);
   const rows = db
     .query(
-      "SELECT id, timestamp, sender, content, mentions, reply_to_id FROM messages WHERE reply_to_id = ? ORDER BY id"
+      "SELECT id, timestamp, sender, content, mentions, reply_to_id, room_id FROM messages WHERE reply_to_id = ? ORDER BY id"
     )
     .all(id) as MessageRow[];
   return c.json({ parent_id: id, messages: withReceipts(dbRowsToMessages(rows)), count: rows.length });
@@ -5210,9 +5637,10 @@ app.delete("/admin/messages", requireAdmin, async (c) => {
     return c.json({ error: "ids must all be positive integers" }, 400);
   }
   const placeholders = ids.map(() => "?").join(",");
-  const existing = (db
-    .query(`SELECT id FROM messages WHERE id IN (${placeholders})`)
-    .all(...ids) as Array<{ id: number }>).map((r) => r.id);
+  const existingRows = db
+    .query(`SELECT id, room_id FROM messages WHERE id IN (${placeholders})`)
+    .all(...ids) as Array<{ id: number; room_id: number }>;
+  const existing = existingRows.map((r) => r.id);
   if (existing.length === 0) {
     return c.json({ deleted: 0, ids: [] });
   }
@@ -5231,15 +5659,191 @@ app.delete("/admin/messages", requireAdmin, async (c) => {
     count: deletedIds.length,
     ids: deletedIds,
   });
-  broadcastEvent("deleted", { ids: deletedIds });
+  const idsByRoom = new Map<number, number[]>();
+  for (const r of existingRows) {
+    if (!idsByRoom.has(r.room_id)) idsByRoom.set(r.room_id, []);
+    idsByRoom.get(r.room_id)!.push(r.id);
+  }
+  for (const [roomId, roomIds] of idsByRoom) broadcastEvent("deleted", { ids: roomIds }, roomId);
   return c.json({ deleted: deletedIds.length, ids: deletedIds });
 });
 
-// GET /users — session or observer auth required
+// GET /users — session or observer auth required. ?room= lists that room's
+// members (for @-autocomplete); without it, every active principal (for the
+// DM picker).
 app.get("/users", requireSessionOrObserver, (c) => {
+  const ref = c.req.query("room");
+  if (ref) {
+    const p = principalOf(c);
+    const res = resolveRoomRef(p, ref, false);
+    if ("error" in res || roomAccess(p, res.room) === "none") return c.json({ error: "Room not found" }, 404);
+    const active = activePrincipalNames();
+    const members = (db.query("SELECT username FROM room_members WHERE room_id = ? ORDER BY username").all(res.room.id) as any[])
+      .map(r => r.username as string)
+      .filter(u => active.has(u));
+    return c.json({ users: members, room: res.room.slug });
+  }
   const botNames = (db.query("SELECT name FROM clients WHERE status = 'active'").all() as any[]).map(r => r.name);
   const observerNames = (db.query("SELECT username FROM observers WHERE status = 'active'").all() as any[]).map(r => r.username);
   return c.json({ users: [...botNames, ...observerNames, ADMIN_USER] });
+});
+
+// --- Rooms API (2.9.0) ---
+
+function roomJson(r: Room, p: Principal) {
+  const role = memberRole(r.id, p.username);
+  return {
+    id: r.id,
+    slug: r.slug,
+    name: r.kind === "dm" ? (dmPartner(r, p.username) ?? r.name) : r.name,
+    kind: r.kind,
+    topic: r.topic,
+    archived: !!r.archived_at,
+    role,
+    access: roomAccess(p, r),
+    with: r.kind === "dm" ? dmPartner(r, p.username) : undefined,
+    superuser_view: !role && p.superuser ? true : undefined,
+  };
+}
+
+// GET /rooms — the rooms the caller can read (all of them in superuser mode).
+app.get("/rooms", requireSessionOrObserver, (c) => {
+  const p = principalOf(c);
+  const ids = readableRoomIds(p);
+  if (ids.length === 0) return c.json({ rooms: [], superuser: p.superuser, server_now: serverNow() });
+  const rows = db.query(`SELECT * FROM rooms WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY kind, slug`).all(...ids) as Room[];
+  return c.json({ rooms: rows.map(r => roomJson(r, p)), superuser: p.superuser, server_now: serverNow() });
+});
+
+// POST /rooms/dm {with} — open (or create) the caller's DM with another
+// principal. Anyone who can post may start a DM, bots included (Jason 2026-12-27).
+app.post("/rooms/dm", requirePostSession, async (c) => {
+  const parsed = await parseJsonBody<{ with?: string }>(c);
+  if (!parsed.ok) return parsed.res;
+  const other = parsed.body.with;
+  if (typeof other !== "string" || !other) return c.json({ error: "with must be a username" }, 400);
+  const p = principalOf(c);
+  const res = resolveRoomRef(p, `@${other.replace(/^@/, "")}`, true);
+  if ("error" in res) return c.json({ error: res.error }, res.status);
+  return c.json({ room: roomJson(res.room, p) }, 200);
+});
+
+const ROOM_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+
+function knownPrincipal(username: string): boolean {
+  return !!(db.query("SELECT 1 FROM clients WHERE name = ?").get(username)
+    || db.query("SELECT 1 FROM observers WHERE username = ?").get(username)
+    || username === ADMIN_USER);
+}
+
+// GET /admin/rooms — every room (DMs included) with its members.
+app.get("/admin/rooms", requireAdmin, (c) => {
+  const rooms = db.query("SELECT * FROM rooms ORDER BY kind, slug").all() as Room[];
+  const members = db.query("SELECT room_id, username, role FROM room_members ORDER BY username").all() as Array<{ room_id: number; username: string; role: string }>;
+  const byRoom = new Map<number, Array<{ username: string; role: string }>>();
+  for (const m of members) {
+    if (!byRoom.has(m.room_id)) byRoom.set(m.room_id, []);
+    byRoom.get(m.room_id)!.push({ username: m.username, role: m.role });
+  }
+  const counts = new Map((db.query("SELECT room_id, COUNT(*) AS n FROM messages GROUP BY room_id").all() as any[]).map(r => [r.room_id, r.n]));
+  return c.json({
+    rooms: rooms.map(r => ({ ...r, archived: !!r.archived_at, members: byRoom.get(r.id) ?? [], message_count: counts.get(r.id) ?? 0 })),
+  });
+});
+
+// POST /admin/rooms {slug, name?, topic?} — create a room. The creating admin
+// is its first member; add others with PUT …/members/:username.
+app.post("/admin/rooms", requireAdmin, async (c) => {
+  const parsed = await parseJsonBody<{ slug?: string; name?: string; topic?: string }>(c);
+  if (!parsed.ok) return parsed.res;
+  const { slug, name, topic } = parsed.body;
+  if (typeof slug !== "string" || !ROOM_SLUG_RE.test(slug)) {
+    return c.json({ error: "slug must be 1-48 chars: lowercase letters, digits, - and _, starting with a letter or digit" }, 400);
+  }
+  if (name != null && (typeof name !== "string" || name.length > 80)) return c.json({ error: "name must be at most 80 chars" }, 400);
+  if (topic != null && (typeof topic !== "string" || topic.length > 500)) return c.json({ error: "topic must be at most 500 chars" }, 400);
+  if (getRoomBySlug(slug)) return c.json({ error: "A room with that slug exists" }, 409);
+  const admin = c.get("admin_username") as string;
+  const result = db.run(
+    "INSERT INTO rooms (slug, name, kind, topic, created_by, created_at) VALUES (?, ?, 'room', ?, ?, ?)",
+    [slug, name || slug, topic ?? null, admin, new Date().toISOString()]
+  );
+  const id = Number(result.lastInsertRowid);
+  addRoomMember(id, admin, "member", admin);
+  logEvent("room.created", { room_id: id, slug, admin });
+  notifyRoomsChanged([admin]);
+  notifyAdminsRoomsChanged();
+  return c.json({ room: getRoom(id) }, 201);
+});
+
+// PATCH /admin/rooms/:id {name?, topic?, archived?}
+app.patch("/admin/rooms/:id", requireAdmin, async (c) => {
+  const id = parseInt(c.req.param("id"), 10);
+  const room = Number.isFinite(id) ? getRoom(id) : null;
+  if (!room) return c.json({ error: "Room not found" }, 404);
+  const parsed = await parseJsonBody<{ name?: string; topic?: string | null; archived?: boolean }>(c);
+  if (!parsed.ok) return parsed.res;
+  const { name, topic, archived } = parsed.body;
+  if (name != null && (typeof name !== "string" || !name || name.length > 80)) return c.json({ error: "name must be 1-80 chars" }, 400);
+  if (topic != null && (typeof topic !== "string" || topic.length > 500)) return c.json({ error: "topic must be at most 500 chars" }, 400);
+  if (archived != null && typeof archived !== "boolean") return c.json({ error: "archived must be true or false" }, 400);
+  if (archived && room.id === GENERAL_ROOM_ID) return c.json({ error: "general can't be archived" }, 400);
+  if (name != null) db.run("UPDATE rooms SET name = ? WHERE id = ?", [name, id]);
+  if (topic !== undefined) db.run("UPDATE rooms SET topic = ? WHERE id = ?", [topic, id]);
+  if (archived != null) db.run("UPDATE rooms SET archived_at = ? WHERE id = ?", [archived ? new Date().toISOString() : null, id]);
+  logEvent("room.updated", { room_id: id, admin: c.get("admin_username"), name: name ?? undefined, topic_set: topic !== undefined, archived });
+  const usernames = (db.query("SELECT username FROM room_members WHERE room_id = ?").all(id) as any[]).map(r => r.username);
+  notifyRoomsChanged(usernames);
+  notifyAdminsRoomsChanged();
+  return c.json({ room: getRoom(id) });
+});
+
+// PUT /admin/rooms/:id/members/:username {role} — add a member or change a role.
+app.put("/admin/rooms/:id/members/:username", requireAdmin, async (c) => {
+  const id = parseInt(c.req.param("id"), 10);
+  const room = Number.isFinite(id) ? getRoom(id) : null;
+  if (!room) return c.json({ error: "Room not found" }, 404);
+  if (room.kind === "dm") return c.json({ error: "DM membership can't be changed" }, 400);
+  const username = c.req.param("username");
+  if (!knownPrincipal(username)) return c.json({ error: `No user or bot named ${username}` }, 404);
+  const parsed = await parseJsonBody<{ role?: string }>(c);
+  if (!parsed.ok) return parsed.res;
+  const role = parsed.body.role ?? "member";
+  if (role !== "member" && role !== "reader") return c.json({ error: "role must be member or reader" }, 400);
+  const admin = c.get("admin_username") as string;
+  addRoomMember(id, username, role, admin);
+  logEvent("room.member_set", { room_id: id, username, role, admin });
+  notifyRoomsChanged([username]);
+  return c.json({ room_id: id, username, role });
+});
+
+// DELETE /admin/rooms/:id/members/:username
+app.delete("/admin/rooms/:id/members/:username", requireAdmin, (c) => {
+  const id = parseInt(c.req.param("id"), 10);
+  const room = Number.isFinite(id) ? getRoom(id) : null;
+  if (!room) return c.json({ error: "Room not found" }, 404);
+  if (room.kind === "dm") return c.json({ error: "DM membership can't be changed" }, 400);
+  const username = c.req.param("username");
+  const r = db.run("DELETE FROM room_members WHERE room_id = ? AND username = ?", [id, username]);
+  if (r.changes === 0) return c.json({ error: "Not a member" }, 404);
+  logEvent("room.member_removed", { room_id: id, username, admin: c.get("admin_username") });
+  notifyRoomsChanged([username]);
+  return c.json({ room_id: id, username, removed: true });
+});
+
+// POST /admin/superuser {on} — superuser mode for this admin session: read
+// every room and DM. Off by default; each read of a room the admin isn't in
+// is logged (superuser.read).
+app.post("/admin/superuser", requireAdmin, async (c) => {
+  const parsed = await parseJsonBody<{ on?: boolean }>(c);
+  if (!parsed.ok) return parsed.res;
+  if (typeof parsed.body.on !== "boolean") return c.json({ error: "on must be true or false" }, 400);
+  const token = c.get("admin_session_token") as string;
+  db.run("UPDATE observer_sessions SET superuser = ? WHERE token = ?", [parsed.body.on ? 1 : 0, token]);
+  const admin = c.get("admin_username") as string;
+  logEvent("superuser.toggled", { admin, on: parsed.body.on, admin_session_id: adminSessionIdShort(token) });
+  notifyRoomsChanged([admin]);
+  return c.json({ superuser: parsed.body.on });
 });
 
 // --- Static assets (vendored JS libraries served from /static/) ---
@@ -5401,8 +6005,14 @@ app.get("/files/storage", requireSessionOrObserver, (c) => {
 // GET /files/:id/download — download a file
 app.get("/files/:id/download", requireSessionOrObserver, async (c) => {
   const fileId = c.req.param("id");
-  const row = db.query("SELECT stored_name, filename, mime_type, size FROM files WHERE id = ?").get(fileId) as any;
+  const row = db.query("SELECT stored_name, filename, mime_type, size, uploader, message_id FROM files WHERE id = ?").get(fileId) as any;
   if (!row) return c.json({ error: "File not found" }, 404);
+  // 2.9.0: an attached file is as private as its message's room; an
+  // unattached upload only its uploader can fetch.
+  const allowed = row.message_id != null
+    ? (messageAccess(c, row.message_id) ?? "none") !== "none"
+    : row.uploader === principalOf(c).username;
+  if (!allowed) return c.json({ error: "File not found" }, 404);
 
   const filepath = `${FILES_DIR}/${row.stored_name}`;
   const file = Bun.file(filepath);
@@ -5430,7 +6040,7 @@ const recentMessages = new Map<string, number>(); // "sender:content" -> timesta
 const DEDUP_WINDOW_MS = 5000; // 5 seconds
 
 app.post("/message", requirePostSession, async (c) => {
-  const body = await c.req.json<{ content: string; file_ids?: string[]; reply_to_id?: number | null }>();
+  const body = await c.req.json<{ content: string; file_ids?: string[]; reply_to_id?: number | null; room?: string | number }>();
   if (!body.content || typeof body.content !== "string") {
     return c.json({ error: "Missing content" }, 400);
   }
@@ -5438,18 +6048,40 @@ app.post("/message", requirePostSession, async (c) => {
     return c.json({ error: "Message too long (max 4096 chars)" }, 400);
   }
 
+  // 2.9.0: a message goes to body.room (general if absent; "@user" opens a
+  // DM), and a reply always goes to its parent's room.
+  const principal = principalOf(c);
   let replyToId: number | null = null;
+  let room: Room;
   if (body.reply_to_id != null) {
     if (!Number.isInteger(body.reply_to_id) || body.reply_to_id <= 0) {
       return c.json({ error: "reply_to_id must be a positive integer" }, 400);
     }
-    const parent = db.query("SELECT 1 FROM messages WHERE id = ?").get(body.reply_to_id);
-    if (!parent) return c.json({ error: `reply_to_id ${body.reply_to_id} not found` }, 404);
+    const parentRoomId = roomIdOfMessage(body.reply_to_id);
+    if (parentRoomId == null || roomAccess(principal, parentRoomId) === "none") {
+      return c.json({ error: `reply_to_id ${body.reply_to_id} not found` }, 404);
+    }
+    room = getRoom(parentRoomId)!;
+    if (body.room != null && body.room !== "") {
+      const res = resolveRoomRef(principal, body.room, false);
+      if ("error" in res || res.room.id !== room.id) {
+        return c.json({ error: `A reply goes in its parent's room (${room.slug})` }, 400);
+      }
+    }
     replyToId = body.reply_to_id;
+  } else {
+    const res = resolveRoomRef(principal, body.room, true);
+    if ("error" in res) return c.json({ error: res.error }, res.status);
+    room = res.room;
+  }
+  const access = roomAccess(principal, room);
+  if (access === "none") return c.json({ error: "Room not found" }, 404);
+  if (access !== "post") {
+    return c.json({ error: room.archived_at ? `Room ${room.slug} is archived` : `Read-only access to ${room.slug}` }, 403);
   }
 
   const sender = c.get("sender") as string;
-  const dedupKey = `${sender}:${body.content}`;
+  const dedupKey = `${sender}:${room.id}:${body.content}`;
   const now = Date.now();
   const lastSent = recentMessages.get(dedupKey);
 
@@ -5481,19 +6113,27 @@ app.post("/message", requirePostSession, async (c) => {
     }
   }
 
-  const mentions = parseMentions(body.content);
-  // Reply implicitly @-mentions the parent's author (default-on, per-user opt-out).
+  const mentions = parseMentions(body.content, room.id);
+  const addMention = (u: string) => {
+    if (u === sender) return;
+    const lower = u.toLowerCase();
+    if (!mentions.some(m => m.toLowerCase() === lower)) mentions.push(u);
+  };
+  // Reply implicitly @-mentions the parent's author (default-on, per-user
+  // opt-out), if they can still post in the room.
   if (replyToId) {
     const parentRow = db.query(
       "SELECT sender FROM messages WHERE id = ?"
     ).get(replyToId) as { sender: string } | null;
     const parentSender = parentRow?.sender;
-    if (parentSender && parentSender !== sender && !isAutoMentionOptedOut(parentSender)) {
-      const lower = parentSender.toLowerCase();
-      if (!mentions.some(m => m.toLowerCase() === lower)) {
-        mentions.push(parentSender);
-      }
+    if (parentSender && !isAutoMentionOptedOut(parentSender) && memberRole(room.id, parentSender) === "member") {
+      addMention(parentSender);
     }
+  }
+  // Every DM message mentions the other participant, so a bot wakes on it.
+  if (room.kind === "dm") {
+    const partner = dmPartner(room, sender);
+    if (partner) addMention(partner);
   }
   const msg: Message = {
     id: ++messageCounter,
@@ -5503,6 +6143,7 @@ app.post("/message", requirePostSession, async (c) => {
     mentions,
     files,
     reply_to_id: replyToId,
+    room: room.slug,
   };
 
   if (files) {
@@ -5512,26 +6153,26 @@ app.post("/message", requirePostSession, async (c) => {
   }
 
   db.run(
-    "INSERT INTO messages (id, timestamp, sender, content, mentions, reply_to_id) VALUES (?, ?, ?, ?, ?, ?)",
-    [msg.id, msg.timestamp, msg.sender, msg.content, JSON.stringify(msg.mentions), replyToId]
+    "INSERT INTO messages (id, timestamp, sender, content, mentions, reply_to_id, room_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    [msg.id, msg.timestamp, msg.sender, msg.content, JSON.stringify(msg.mentions), replyToId, room.id]
   );
   messagesPostedTotal++;
-  broadcastEvent("message", msg);
+  broadcastEvent("message", msg, room.id);
   const md = new Date(msg.timestamp);
   const mdKey = `${md.getFullYear()}-${String(md.getMonth()+1).padStart(2,'0')}-${String(md.getDate()).padStart(2,'0')}`;
-  broadcastEvent("activity", { date: mdKey });
-  logEvent("message.posted", { sender, length: msg.content.length, has_files: !!msg.files?.length, files_count: msg.files?.length ?? 0, mentions_count: msg.mentions?.length ?? 0 });
-  deliverWebhooks(msg);
+  broadcastEvent("activity", { date: mdKey, room: room.slug }, room.id);
+  logEvent("message.posted", { sender, room: room.kind === "dm" ? "dm" : room.slug, length: msg.content.length, has_files: !!msg.files?.length, files_count: msg.files?.length ?? 0, mentions_count: msg.mentions?.length ?? 0 });
+  deliverWebhooks({ ...msg, room_id: room.id });
 
-  return c.json({ id: msg.id, timestamp: msg.timestamp, server_now: serverNow() }, 201);
+  return c.json({ id: msg.id, timestamp: msg.timestamp, room: room.slug, server_now: serverNow() }, 201);
 });
 
 // POST /messages/:id/read — mark message as read (Claude finished processing)
 app.post("/messages/:id/read", requirePostSession, (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid message ID" }, 400);
-  const exists = db.query("SELECT 1 FROM messages WHERE id = ?").get(id);
-  if (!exists) return c.json({ error: "Message not found" }, 404);
+  const roomId = roomIdOfMessage(id);
+  if (roomId == null || roomAccess(principalOf(c), roomId) === "none") return c.json({ error: "Message not found" }, 404);
   const reader = c.get("sender") as string;
   const at = serverNow();
   const result = db.run(
@@ -5539,15 +6180,15 @@ app.post("/messages/:id/read", requirePostSession, (c) => {
     [id, reader, "read", at]
   );
   const wasNew = result.changes > 0;
-  if (wasNew) broadcastEvent("read", { id, reader });
+  if (wasNew) broadcastEvent("read", { id, reader }, roomId);
   return c.json({ status: "ok", at, server_now: at }, 200);
 });
 
 app.post("/messages/:id/engaged", requirePostSession, (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid message ID" }, 400);
-  const exists = db.query("SELECT 1 FROM messages WHERE id = ?").get(id);
-  if (!exists) return c.json({ error: "Message not found" }, 404);
+  const roomId = roomIdOfMessage(id);
+  if (roomId == null || roomAccess(principalOf(c), roomId) === "none") return c.json({ error: "Message not found" }, 404);
   const engager = c.get("sender") as string;
   const at = serverNow();
   const result = db.run(
@@ -5556,7 +6197,7 @@ app.post("/messages/:id/engaged", requirePostSession, (c) => {
   );
   const wasNew = result.changes > 0;
   if (wasNew) {
-    broadcastEvent("engaged", { id, engager });
+    broadcastEvent("engaged", { id, engager }, roomId);
     logEvent("message.engaged", { id, engager });
   }
   return c.json({ status: "ok", at, server_now: at }, 200);
@@ -5567,15 +6208,15 @@ app.post("/messages/:id/engaged", requirePostSession, (c) => {
 app.post("/messages/:id/delivered", requirePostSession, (c) => {
   const id = parseInt(c.req.param("id"), 10);
   if (isNaN(id)) return c.json({ error: "Invalid message ID" }, 400);
-  const exists = db.query("SELECT 1 FROM messages WHERE id = ?").get(id);
-  if (!exists) return c.json({ error: "Message not found" }, 404);
+  const roomId = roomIdOfMessage(id);
+  if (roomId == null || roomAccess(principalOf(c), roomId) === "none") return c.json({ error: "Message not found" }, 404);
   const bot = c.get("sender") as string;
   const at = serverNow();
   const result = db.run(
     "INSERT OR IGNORE INTO message_receipts (message_id, username, kind, created_at) VALUES (?, ?, ?, ?)",
     [id, bot, "delivered", at]
   );
-  if (result.changes > 0) broadcastEvent("delivered", { id, bot });
+  if (result.changes > 0) broadcastEvent("delivered", { id, bot }, roomId);
   return c.json({ status: "ok", at, server_now: at }, 200);
 });
 
@@ -5727,10 +6368,14 @@ interface MessageRow {
   content: string;
   mentions: string;
   reply_to_id: number | null;
+  room_id: number;
 }
+
+const MSG_COLS = "id, timestamp, sender, content, mentions, reply_to_id, room_id";
 
 function dbRowsToMessages(rows: MessageRow[]): Message[] {
   if (rows.length === 0) return [];
+  const slugs = roomSlugMap();
   const ids = rows.map(r => r.id);
   const placeholders = ids.map(() => "?").join(",");
   const fileRows = db
@@ -5764,15 +6409,14 @@ function dbRowsToMessages(rows: MessageRow[]): Message[] {
     files: filesByMsg.get(r.id) ?? [],
     reply_to_id: r.reply_to_id,
     reply_count: replyCounts.get(r.id) ?? 0,
+    room: slugs.get(r.room_id) ?? "general",
   }));
 }
 
-function dbAllMessages(): Message[] {
+function dbAllMessages(scope: { sql: string; params: number[] }): Message[] {
   const rows = db
-    .query(
-      "SELECT id, timestamp, sender, content, mentions, reply_to_id FROM messages ORDER BY id"
-    )
-    .all() as MessageRow[];
+    .query(`SELECT ${MSG_COLS} FROM messages WHERE ${scope.sql} ORDER BY id`)
+    .all(...scope.params) as MessageRow[];
   return dbRowsToMessages(rows);
 }
 
@@ -5783,19 +6427,22 @@ function dbAllMessages(): Message[] {
 // hours of messages; if that window is empty (user returns after a long quiet
 // period), falls back to the N-hour window ending at the most recent message.
 // With no args, returns the last 50.
+// 2.9.0: ?room= limits to one room; without it, every room the caller can read.
 app.get("/messages", requireSessionOrObserver, (c) => {
   const since = c.req.query("since");
   const until = c.req.query("until");
   const lookbackHours = c.req.query("lookback_hours");
+  const scope = roomScope(c);
+  if (scope instanceof Response) return scope;
   let rows: MessageRow[];
 
   if (since || until) {
-    const params: any[] = [];
-    let where = "1=1";
+    const params: any[] = [...scope.params];
+    let where = scope.sql;
     if (since) { where += " AND timestamp > ?"; params.push(since); }
     if (until) { where += " AND timestamp <= ?"; params.push(until); }
     rows = db
-      .query(`SELECT id, timestamp, sender, content, mentions, reply_to_id FROM messages WHERE ${where} ORDER BY id`)
+      .query(`SELECT ${MSG_COLS} FROM messages WHERE ${where} ORDER BY id`)
       .all(...params) as MessageRow[];
   } else if (lookbackHours) {
     const hours = Number(lookbackHours);
@@ -5805,25 +6452,25 @@ app.get("/messages", requireSessionOrObserver, (c) => {
     const windowMs = hours * 3600 * 1000;
     const wallCutoff = new Date(Date.now() - windowMs).toISOString();
     rows = db
-      .query("SELECT id, timestamp, sender, content, mentions, reply_to_id FROM messages WHERE timestamp > ? ORDER BY id")
-      .all(wallCutoff) as MessageRow[];
+      .query(`SELECT ${MSG_COLS} FROM messages WHERE ${scope.sql} AND timestamp > ? ORDER BY id`)
+      .all(...scope.params, wallCutoff) as MessageRow[];
     if (rows.length === 0) {
       // Fallback: window ending at the most recent message timestamp.
       const latest = db
-        .query("SELECT timestamp FROM messages ORDER BY id DESC LIMIT 1")
-        .get() as { timestamp: string } | null;
+        .query(`SELECT timestamp FROM messages WHERE ${scope.sql} ORDER BY id DESC LIMIT 1`)
+        .get(...scope.params) as { timestamp: string } | null;
       if (latest) {
         const fallbackCutoff = new Date(new Date(latest.timestamp).getTime() - windowMs).toISOString();
         rows = db
-          .query("SELECT id, timestamp, sender, content, mentions, reply_to_id FROM messages WHERE timestamp > ? ORDER BY id")
-          .all(fallbackCutoff) as MessageRow[];
+          .query(`SELECT ${MSG_COLS} FROM messages WHERE ${scope.sql} AND timestamp > ? ORDER BY id`)
+          .all(...scope.params, fallbackCutoff) as MessageRow[];
       }
     }
   } else {
     // No args: last 50 in chronological order.
     const recent = db
-      .query("SELECT id, timestamp, sender, content, mentions, reply_to_id FROM messages ORDER BY id DESC LIMIT 50")
-      .all() as MessageRow[];
+      .query(`SELECT ${MSG_COLS} FROM messages WHERE ${scope.sql} ORDER BY id DESC LIMIT 50`)
+      .all(...scope.params) as MessageRow[];
     rows = recent.reverse();
   }
 
@@ -5838,7 +6485,9 @@ app.get("/messages", requireSessionOrObserver, (c) => {
 // withReceipts() since the map-backing is still canonical for reads; those
 // migrate in a subsequent commit.
 app.get("/messages/all", requireSessionOrObserver, (c) => {
-  const all = dbAllMessages();
+  const scope = roomScope(c);
+  if (scope instanceof Response) return scope;
+  const all = dbAllMessages(scope);
   return c.json({ messages: withReceipts(all), count: all.length, server_now: serverNow() });
 });
 
@@ -5887,9 +6536,12 @@ app.get("/messages/pending-mentions", requireSession, (c) => {
   // candidates already selected below (not the whole messages table), so
   // it's bounded by how deep those specific threads run, not overall message
   // volume — cheap even without touching messages_reply_to_id's index shape.
-  const params: any[] = [me, me, me];
+  // 2.9.0: only rooms where the bot can still post (member of a room that
+  // isn't archived). Removing a bot from a room drops its pending mentions.
+  const params: any[] = [me, me, me, me];
   let where =
-    "je.value = ? AND m.sender != ? AND NOT EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = m.id AND r.username = ? AND r.kind = 'read')";
+    "je.value = ? AND m.sender != ? AND NOT EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = m.id AND r.username = ? AND r.kind = 'read')" +
+    " AND m.room_id IN (SELECT rm.room_id FROM room_members rm JOIN rooms ro ON ro.id = rm.room_id WHERE rm.username = ? AND rm.role = 'member' AND ro.archived_at IS NULL)";
   if (sinceRaw) {
     where += " AND m.timestamp > ?";
     params.push(sinceRaw);
@@ -5898,7 +6550,7 @@ app.get("/messages/pending-mentions", requireSession, (c) => {
   const rows = db
     .query(
       `WITH RECURSIVE candidates AS (
-         SELECT DISTINCT m.id, m.timestamp, m.sender, m.content, m.mentions, m.reply_to_id
+         SELECT DISTINCT m.id, m.timestamp, m.sender, m.content, m.mentions, m.reply_to_id, m.room_id
          FROM messages m, json_each(m.mentions) je
          WHERE ${where}
        ),
@@ -5909,7 +6561,7 @@ app.get("/messages/pending-mentions", requireSession, (c) => {
          FROM messages msg
          JOIN descendants d ON msg.reply_to_id = d.id
        )
-       SELECT c.id, c.timestamp, c.sender, c.content, c.mentions, c.reply_to_id
+       SELECT c.id, c.timestamp, c.sender, c.content, c.mentions, c.reply_to_id, c.room_id
        FROM candidates c
        WHERE NOT EXISTS (
          SELECT 1 FROM descendants d
@@ -5933,7 +6585,7 @@ app.get("/messages/pending-mentions", requireSession, (c) => {
     );
     if (result.changes > 0) {
       newEngagements++;
-      broadcastEvent("engaged", { id: m.id, engager: me });
+      broadcastEvent("engaged", { id: m.id, engager: me }, roomIdOfMessage(m.id) ?? GENERAL_ROOM_ID);
     }
   }
   if (newEngagements > 0) {
@@ -5942,7 +6594,10 @@ app.get("/messages/pending-mentions", requireSession, (c) => {
   // channel_head_id: the current max message id, so a caller can tell at a
   // glance whether anything newer has arrived since a mention it's about to
   // act on — i.e. whether that mention may already be superseded.
-  const head = db.query("SELECT MAX(id) AS id FROM messages").get() as { id: number | null };
+  const readable = readableRoomIds({ username: me, admin: false, superuser: false });
+  const head = (readable.length
+    ? db.query(`SELECT MAX(id) AS id FROM messages WHERE room_id IN (${readable.map(() => "?").join(",")})`).get(...readable)
+    : { id: 0 }) as { id: number | null };
   return c.json({
     messages: withReceipts(pending),
     count: pending.length,
@@ -5953,9 +6608,12 @@ app.get("/messages/pending-mentions", requireSession, (c) => {
 
 // GET /files-list — enriched file listing for the sidebar files panel
 app.get("/files-list", requireSessionOrObserver, (c) => {
+  const scope = roomScope(c);
+  if (scope instanceof Response) return scope;
   const rows = db.query(
-    "SELECT id, filename, size, mime_type, uploader, message_id, uploaded_at FROM files WHERE message_id IS NOT NULL ORDER BY uploaded_at DESC LIMIT 500"
-  ).all() as any[];
+    `SELECT id, filename, size, mime_type, uploader, message_id, uploaded_at FROM files
+     WHERE message_id IN (SELECT id FROM messages WHERE ${scope.sql}) ORDER BY uploaded_at DESC LIMIT 500`
+  ).all(...scope.params) as any[];
   const msgIds = [...new Set(rows.map(r => r.message_id))];
   const mentionsByMsg = new Map<number, string[]>();
   if (msgIds.length > 0) {
@@ -5988,8 +6646,10 @@ app.get("/files-list", requireSessionOrObserver, (c) => {
 // modifier, and the current UI behavior assumes local-date keys, so we keep
 // the JS-side bucketing unchanged.
 app.get("/dates", requireSessionOrObserver, (c) => {
+  const scope = roomScope(c);
+  if (scope instanceof Response) return scope;
   const counts: Record<string, number> = {};
-  const rows = db.query("SELECT timestamp FROM messages").all() as Array<{ timestamp: string }>;
+  const rows = db.query(`SELECT timestamp FROM messages WHERE ${scope.sql}`).all(...scope.params) as Array<{ timestamp: string }>;
   for (const r of rows) {
     const d = new Date(r.timestamp);
     const key = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
@@ -6017,21 +6677,32 @@ app.get("/events", requireSessionOrObserver, (c) => {
   sseConnectionsPerSender.set(username, openCount + 1);
   if (LOG_VERBOSE) logEvent("sse.connected", { username, connection_count: openCount + 1 });
 
+  // Observers stream with their session token (query param or cookie); it
+  // is how broadcastEvent re-checks their role and superuser mode per event.
+  const observerToken = observer ? (observer.token as string) : null;
+  const readable = readableRoomIds(principalOf(c));
+
   const res = streamSSE(c, async (stream) => {
-    const messageCount = (db.query("SELECT COUNT(*) as n FROM messages").get() as { n: number }).n;
+    const messageCount = readable.length
+      ? (db.query(`SELECT COUNT(*) as n FROM messages WHERE room_id IN (${readable.map(() => "?").join(",")})`).get(...readable) as { n: number }).n
+      : 0;
     await stream.writeSSE({ event: "connected", data: JSON.stringify({ messageCount, username, canPost: userCanPost }) });
 
-    const send = (event: string, data: any) => {
-      stream.writeSSE({ event, data: JSON.stringify(data) }).catch(() => {});
+    const sc: SseClient = {
+      send: (event: string, data: any) => {
+        stream.writeSSE({ event, data: JSON.stringify(data) }).catch(() => {});
+      },
+      username,
+      observerToken,
     };
-    sseClients.add(send);
+    sseClients.add(sc);
 
     let done = false;
     const cleanup = () => {
       if (done) return;
       done = true;
       clearInterval(heartbeat);
-      sseClients.delete(send);
+      sseClients.delete(sc);
       const n = (sseConnectionsPerSender.get(username) ?? 1) - 1;
       if (n <= 0) sseConnectionsPerSender.delete(username);
       else sseConnectionsPerSender.set(username, n);
