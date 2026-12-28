@@ -93,6 +93,11 @@ ok(new URL(solo.url()).searchParams.get("room") === "ops", "an observer not in g
 ok(!(await solo.textContent("#rooms-panel")).includes("#general"), "general isn't listed for them");
 await api("PUT", "/admin/rooms/1/members/obs", { cookie: "tok-boss", body: { role: "member" } });
 
+// Left column order: Rooms (top row, with the collapse button), DMs, Calendar heading, month grid, Files.
+const order = await boss.$$eval("#sidebar > *", els => els.map(e => e.id));
+ok(JSON.stringify(order) === JSON.stringify(["sidebar-header", "rooms-panel", "cal-label", "calendar", "files-panel"]) && (await boss.textContent("#sidebar-label")) === "Rooms", "left column reads Rooms, DMs, Calendar, month grid, Files " + order.join(","));
+await boss.screenshot({ path: (process.env.SHOT_DIR || "/tmp") + "/sidebar.png", clip: { x: 0, y: 0, width: 420, height: 720 } });
+
 // Admin page tabs: Bots & Users, Rooms, File Storage; the tab sticks in the URL hash.
 const adm = await pageAs("tok-boss");
 await adm.goto(BASE + "/admin");

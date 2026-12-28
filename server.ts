@@ -1140,6 +1140,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
   #sidebar.collapsed { width: 36px; min-width: 36px; }
   #sidebar.collapsed #calendar,
   #sidebar.collapsed #files-panel,
+  #sidebar.collapsed #cal-label,
   #sidebar.collapsed #sidebar-label { display: none; }
   #signout-btn {
     background: none; border: 1px solid var(--line); border-radius: var(--r);
@@ -1223,7 +1224,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     border-top: 1px solid var(--line);
     max-height: 40vh; display: flex; flex-direction: column; min-height: 0;
   }
-  #files-header {
+  #files-header, #cal-label {
     padding: 10px 14px; font-size: 10px; font-weight: 700;
     color: var(--txt-3); text-transform: uppercase; letter-spacing: 2px;
     border-bottom: 1px solid var(--line); flex-shrink: 0;
@@ -1860,10 +1861,11 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
 <div id="app" style="display:flex;flex-direction:row;height:100vh;flex:1;min-width:0;width:100%;">
   <div id="sidebar">
     <div id="sidebar-header">
-      <span id="sidebar-label">Calendar</span>
+      <span id="sidebar-label">Rooms</span>
       <button id="sidebar-toggle" title="Toggle sidebar">&laquo;</button>
     </div>
     <div id="rooms-panel"></div>
+    <div id="cal-label">Calendar</div>
     <div id="calendar">
       <div id="cal-header">
         <button id="cal-prev" title="Previous month">&lsaquo;</button>
@@ -2150,7 +2152,7 @@ function buildChatPage(username: string, canPost: boolean, sessionToken: string,
     }
     var plain = rooms.filter(function(r) { return r.kind === 'room'; });
     var dms = rooms.filter(function(r) { return r.kind === 'dm'; });
-    var html = '<div class="rooms-head"><span>Rooms</span></div>';
+    var html = '';
     plain.forEach(function(r) { html += roomRow(r); });
     html += '<div class="rooms-head"><span>Direct messages</span>' +
       (SC_CAN_POST ? '<button type="button" id="new-dm-btn" title="Start a direct message">+</button>' : '') + '</div>';
