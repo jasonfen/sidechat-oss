@@ -1,6 +1,7 @@
 package main
 
 import (
+	tea "charm.land/bubbletea/v2"
 	"reflect"
 	"strings"
 	"testing"
@@ -123,5 +124,25 @@ func TestReceiptStates(t *testing.T) {
 	msg.addReceipt("read", "bot2")
 	if _, _, d := receiptStates(msg); len(d) != 0 || len(msg.ReadBy) != 3 {
 		t.Fatalf("addReceipt: ReadBy=%v delivered=%v", msg.ReadBy, d)
+	}
+}
+
+func TestEscConfirmsQuit(t *testing.T) {
+	m := &tuiModel{me: "alice", unread: map[string]int{}, sel: -1}
+	esc := tea.KeyPressMsg{Code: tea.KeyEscape}
+	if cmd, _ := m.onKey(esc); cmd != nil || !m.confirmQuit {
+		t.Fatal("first Esc should ask, not quit")
+	}
+	if cmd, _ := m.onKey(tea.KeyPressMsg{Code: 'n', Text: "n"}); cmd != nil || m.confirmQuit {
+		t.Fatal("another key should cancel the prompt")
+	}
+	m.onKey(esc)
+	if cmd, _ := m.onKey(esc); cmd == nil {
+		t.Fatal("second Esc should quit")
+	}
+	m.confirmQuit = false
+	m.onKey(esc)
+	if cmd, _ := m.onKey(tea.KeyPressMsg{Code: 'y', Text: "y"}); cmd == nil {
+		t.Fatal("y should quit")
 	}
 }

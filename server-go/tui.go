@@ -97,8 +97,9 @@ type tuiModel struct {
 		pos, idx  int
 		base, was string
 	}
-	status string
-	w, h   int
+	status      string
+	confirmQuit bool // Esc asked "quit?"; Esc or y again quits
+	w, h        int
 }
 
 func newTUI(observerID int64, username string) *tuiModel {
@@ -703,6 +704,13 @@ func (m *tuiModel) layoutLines(width int) []string {
 // onKey handles the screen's own keys; anything else goes to the input.
 func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 	key := k.String()
+	if m.confirmQuit {
+		m.confirmQuit, m.status = false, ""
+		if key == "esc" || key == "y" || key == "Y" {
+			return tea.Quit, true
+		}
+		return nil, true // any other key stays
+	}
 	if key != "tab" {
 		m.comp.active = false
 	}
@@ -722,7 +730,7 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 		case m.sel >= 0:
 			m.sel, m.scroll = -1, 0
 		default:
-			return tea.Quit, true
+			m.confirmQuit, m.status = true, "Quit SideChat? Esc or y to quit, any other key to stay"
 		}
 		return nil, true
 	case "ctrl+n", "alt+down", "ctrl+p", "alt+up":
