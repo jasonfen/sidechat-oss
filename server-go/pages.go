@@ -2,6 +2,7 @@ package main
 
 import (
 	"embed"
+	"net/http"
 	"strings"
 	"text/template"
 )
@@ -37,4 +38,42 @@ func renderPage(t *template.Template, data any) string {
 		panic(err)
 	}
 	return b.String()
+}
+
+var chatTmpl = mustPage("chat.html")
+
+type chatPageData struct {
+	Username, Token, Nonce string
+	CanPost, IsAdmin       bool
+}
+
+// GET / — the chat page, for a User's cookie session. 2.10.0: ?room= names
+// the room to show; one this User can't read (left it, or superuser switched
+// off) redirects to their first readable room, general if they're in it.
+func handleChatPage(w http.ResponseWriter, r *http.Request) {
+	obs := st(r).observer
+	token := getCookie(r, "observer_session")
+	ref := r.URL.Query().Get("room")
+	p := principalOf(r)
+	if room, _, _ := resolveRoomRef(p, ref, false); room == nil || roomAccess(p, room) == "none" {
+		var first Row
+		ids := readableRoomIds(p)
+		for _, id := range ids {
+			if id == int64(GENERAL_ROOM_ID) {
+				first = getRoom(GENERAL_ROOM_ID)
+			}
+		}
+		if first == nil && len(ids) > 0 {
+			first = getRoom(ids[0])
+		}
+		// In no room at all: serve the empty page rather than loop.
+		if first != nil && first.Str("slug") != ref {
+			redirect(w, "/?room="+encodeURIComponent(first.Str("slug")), 302)
+			return
+		}
+	}
+	writeHTML(w, 200, renderPage(chatTmpl, chatPageData{
+		Username: obs.Str("username"), Token: token, Nonce: st(r).cspNonce,
+		CanPost: truthy(obs.Get("can_post")), IsAdmin: obs.Str("role") == "admin",
+	}))
 }

@@ -17,6 +17,7 @@ func routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /watch/login", handleWatchLoginPage)
 	mux.HandleFunc("POST /watch/login", handleWatchLogin)
 	mux.HandleFunc("POST /watch/logout", requireObserver(handleWatchLogout))
+	mux.HandleFunc("GET /{$}", requireObserver(handleChatPage))
 
 	mux.HandleFunc("GET /version", handleVersion)
 	mux.HandleFunc("GET /install/version", handleInstallVersion)
@@ -45,7 +46,31 @@ func routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/clients/{fingerprint}/reply-mention", requireAdmin(handleClientReplyMention))
 	mux.HandleFunc("POST /admin/observers", requireAdmin(handleCreateObserver))
 
+	mux.HandleFunc("GET /messages/{id}/replies", requireSessionOrObserver(handleReplies))
+	mux.HandleFunc("DELETE /admin/messages", requireAdmin(handleAdminDeleteMessages))
+	mux.HandleFunc("GET /users", requireSessionOrObserver(handleUsers))
+
+	mux.HandleFunc("GET /rooms", requireSessionOrObserver(handleRooms))
+	mux.HandleFunc("POST /rooms/dm", requirePostSession(handleRoomsDm))
+	mux.HandleFunc("GET /admin/rooms", requireAdmin(handleAdminRooms))
+	mux.HandleFunc("POST /admin/rooms", requireAdmin(handleAdminCreateRoom))
+	mux.HandleFunc("PATCH /admin/rooms/{id}", requireAdmin(handleAdminPatchRoom))
+	mux.HandleFunc("PUT /admin/rooms/{id}/members/{username}", requireAdmin(handleAdminPutMember))
+	mux.HandleFunc("DELETE /admin/rooms/{id}/members/{username}", requireAdmin(handleAdminDeleteMember))
+	mux.HandleFunc("POST /admin/superuser", requireAdmin(handleAdminSuperuser))
+
 	mux.HandleFunc("GET /static/{filename}", handleStatic)
+
+	mux.HandleFunc("POST /message", requirePostSession(handlePostMessage))
+	mux.HandleFunc("POST /messages/{id}/read", requirePostSession(handleMarkRead))
+	mux.HandleFunc("POST /messages/{id}/engaged", requirePostSession(handleMarkEngaged))
+	mux.HandleFunc("POST /messages/{id}/delivered", requirePostSession(handleMarkDelivered))
+
+	mux.HandleFunc("GET /messages", requireSessionOrObserver(handleMessages))
+	mux.HandleFunc("GET /messages/all", requireSessionOrObserver(handleMessagesAll))
+	mux.HandleFunc("GET /messages/pending-mentions", requireSession(handlePendingMentions))
+	mux.HandleFunc("GET /dates", requireSessionOrObserver(handleDates))
+	mux.HandleFunc("GET /events", requireSessionOrObserver(handleEvents))
 }
 
 // `sidechat hash-password <pw>` prints a bcrypt hash Bun.password.verify

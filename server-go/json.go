@@ -3,9 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"math"
+	"math/big"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // --- Ordered JSON objects ---
@@ -252,4 +258,112 @@ func sqlArg(v any) any {
 		return int64(0)
 	}
 	return nil
+}
+
+// --- More JavaScript built-ins, for request values ---
+
+// isInteger is Number.isInteger: a JSON number with no fraction.
+func isInteger(v any) bool {
+	f, ok := v.(float64)
+	return ok && f == math.Trunc(f) && !math.IsInf(f, 0)
+}
+
+// jsParseInt is parseInt(s, 10): leading whitespace, a sign, then as many
+// digits as there are; ok=false is NaN. Huge values stay floats, as in JS.
+func jsParseInt(s string) (float64, bool) {
+	s = strings.TrimLeft(s, jsSpace)
+	end := 0
+	if end < len(s) && (s[0] == '-' || s[0] == '+') {
+		end++
+	}
+	digits := end
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	if end == digits {
+		return 0, false
+	}
+	f, _ := strconv.ParseFloat(s[:end], 64)
+	return f, true
+}
+
+// jsSpace is what String.prototype.trim and Number() strip.
+const jsSpace = " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+var jsDecimalRe = regexp.MustCompile(`^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$`)
+
+// jsNumber is Number(s) for a string; NaN for anything it can't read.
+func jsNumber(s string) float64 {
+	s = strings.Trim(s, jsSpace)
+	if s == "" {
+		return 0
+	}
+	switch s {
+	case "Infinity", "+Infinity":
+		return math.Inf(1)
+	case "-Infinity":
+		return math.Inf(-1)
+	}
+	if len(s) > 2 && s[0] == '0' {
+		base := map[byte]int{'x': 16, 'X': 16, 'o': 8, 'O': 8, 'b': 2, 'B': 2}[s[1]]
+		if base != 0 {
+			if n, ok := new(big.Int).SetString(s[2:], base); ok && !strings.ContainsAny(s[2:], "+-_") {
+				f, _ := new(big.Float).SetInt(n).Float64()
+				return f
+			}
+			return math.NaN()
+		}
+	}
+	if !jsDecimalRe.MatchString(s) {
+		return math.NaN()
+	}
+	f, _ := strconv.ParseFloat(s, 64) // out of range gives ±Inf, as in JS
+	return f
+}
+
+func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// jsNumString is String(n) for the integers this server prints in messages.
+func jsNumString(f float64) string {
+	if math.Abs(f) < 1e21 {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return strconv.FormatFloat(f, 'e', -1, 64)
+}
+
+// jsISO is new Date(ms).toISOString(), which throws (a 500) outside the
+// range a Date can hold.
+func jsISO(ms float64) string {
+	ms = math.Trunc(ms)
+	if !(math.Abs(ms) <= 8.64e15) {
+		panic("RangeError: Invalid Date")
+	}
+	return isoTime(time.UnixMilli(int64(ms)))
+}
+
+// nowMs is Date.now().
+func nowMs() float64 { return float64(time.Now().UnixMilli()) }
+
+// encodeURIComponent: everything but A-Z a-z 0-9 - _ . ! ~ * ' ( ) is %XX.
+func encodeURIComponent(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || strings.IndexByte("-_.!~*'()", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// localDateKey is the server-local YYYY-MM-DD of a stored timestamp, as the
+// TypeScript getFullYear/getMonth/getDate keys compute it.
+func localDateKey(ts string) string {
+	t, ok := parseISO(ts)
+	if !ok {
+		return "NaN-NaN-NaN"
+	}
+	return t.Local().Format("2006-01-02")
 }

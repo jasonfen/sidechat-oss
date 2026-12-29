@@ -185,6 +185,7 @@ func main() {
 		fatal(err)
 	}
 	every(5*time.Minute, sweepAuthRateLimit)
+	initMessageCounter()
 
 	// SIGTERM/SIGINT exit 0, as server.ts does.
 	sig := make(chan os.Signal, 1)

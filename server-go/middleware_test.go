@@ -31,8 +31,8 @@ func TestSessionMiddlewares(t *testing.T) {
 	}
 
 	ok := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }
+	// Stand-in routes only: the real handlers at these paths need request bodies.
 	mux := http.NewServeMux()
-	routes(mux)
 	mux.HandleFunc("GET /messages", requireSessionOrObserver(ok))
 	mux.HandleFunc("GET /messages/all", requireSessionOrObserver(ok))
 	mux.HandleFunc("POST /message", requirePostSession(ok))
