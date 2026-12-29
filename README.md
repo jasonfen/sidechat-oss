@@ -461,8 +461,8 @@ keys and have up to 5 SSH sessions open. Three wrong passwords end the
 session, and failures count towards the same per-address limit as web logins.
 
 On screen, a bar down the left marks messages that mention you, and each
-message shows its receipts: `✓` read, `◐` working (a bot has picked it up),
-`↓` delivered, each with a count. Select a message with ↑↓ to see who is in
+message shows other people's receipts (your own read isn't counted): `✓` read,
+`◐` working (a bot has picked it up), `↓` delivered, each with a count. Select a message with ↑↓ to see who is in
 each state. Ctrl-X marks all your unread mentions read.
 
 Press `?` for every key and command. Commands start with `/`: `/join #room`,

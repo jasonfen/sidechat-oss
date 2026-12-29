@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/charmbracelet/colorprofile"
 	"net"
 	"os"
 	"path/filepath"
@@ -209,7 +210,7 @@ func sshProgram(s ssh.Session) *tea.Program {
 			setEnd(s, "SideChat: too many people are linking keys right now; try again in a minute.\r\n")
 			return nil
 		}
-		lm.prog = tea.NewProgram(lm, bm.MakeOptions(s)...)
+		lm.prog = tea.NewProgram(lm, sshProgramOptions(s)...)
 		return lm.prog
 	}
 	if owner == nil {
@@ -220,7 +221,7 @@ func sshProgram(s ssh.Session) *tea.Program {
 	// The chat model must exist before its program, and beginChat needs the
 	// program, so start from an empty holder and swap the chat in on Init.
 	h := &chatHolder{}
-	prog := tea.NewProgram(h, bm.MakeOptions(s)...)
+	prog := tea.NewProgram(h, sshProgramOptions(s)...)
 	chat, deny := beginChat(s, prog, owner, fp, ip)
 	if chat == nil {
 		setEnd(s, deny)
@@ -228,6 +229,14 @@ func sshProgram(s ssh.Session) *tea.Program {
 	}
 	h.chat = chat
 	return prog
+}
+
+// sshProgramOptions draws every session in full colour, as
+// terminal-space-program does: SSH seldom forwards COLORTERM, so detecting
+// from the client's TERM gives most people 256 colours. It must follow
+// MakeOptions, which sets a detected profile of its own.
+func sshProgramOptions(s ssh.Session) []tea.ProgramOption {
+	return append(bm.MakeOptions(s), tea.WithColorProfile(colorprofile.TrueColor))
 }
 
 // chatHolder hands over to the chat model on its first Update.

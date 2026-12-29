@@ -116,14 +116,17 @@ func TestMarkShownMentions(t *testing.T) {
 
 func TestReceiptStates(t *testing.T) {
 	msg := tuiMessage{Sender: "alice", ReadBy: []string{"bob", "alice"}, EngagedBy: []string{"bob", "bot1"}, Delivered: []string{"bot1", "bot2"}}
-	read, working, delivered := receiptStates(msg)
+	read, working, delivered := receiptStates(msg, "carol")
 	if !reflect.DeepEqual(read, []string{"bob"}) || !reflect.DeepEqual(working, []string{"bot1"}) || !reflect.DeepEqual(delivered, []string{"bot2"}) {
 		t.Fatalf("got read=%v working=%v delivered=%v", read, working, delivered)
 	}
 	msg.addReceipt("read", "bot2")
 	msg.addReceipt("read", "bot2")
-	if _, _, d := receiptStates(msg); len(d) != 0 || len(msg.ReadBy) != 3 {
+	if _, _, d := receiptStates(msg, "carol"); len(d) != 0 || len(msg.ReadBy) != 3 {
 		t.Fatalf("addReceipt: ReadBy=%v delivered=%v", msg.ReadBy, d)
+	}
+	if r, _, _ := receiptStates(msg, "bob"); len(r) != 1 || r[0] != "bot2" { // the viewer's own read isn't shown
+		t.Fatalf("viewer bob: read=%v", r)
 	}
 }
 

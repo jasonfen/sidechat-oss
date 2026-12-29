@@ -22,24 +22,36 @@ import (
 // hub as /events, with the same room filtering. Bubble Tea v2 picks the
 // colour profile per session, so the package-level styles are safe to share.
 
+// The palette follows terminal-space-program's: named colours in 24-bit hex,
+// and every SSH session is drawn in full colour (see sshProgram).
 var (
-	stDim       = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	stTitle     = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
-	stNick      = lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
-	stMe        = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	stMention   = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
-	stMentionMe = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("214")).Bold(true)
+	cAmber = lipgloss.Color("#FFAF00") // titles, my name, unread
+	cCyan  = lipgloss.Color("#5FD7FF") // @mentions of others
+	cBlue  = lipgloss.Color("#5FAFFF") // other people's names
+	cRed   = lipgloss.Color("#FF5F5F") // errors, the bell
+	cGray  = lipgloss.Color("#808080") // secondary text
+	cLine  = lipgloss.Color("#585858") // borders
+	cGreen = lipgloss.Color("#5FFF5F") // receipt: read
+	cGold  = lipgloss.Color("#FFFF5F") // receipt: working
+	cSky   = lipgloss.Color("#87AFFF") // receipt: delivered
+)
+
+var (
+	stDim       = lipgloss.NewStyle().Foreground(cGray)
+	stTitle     = lipgloss.NewStyle().Foreground(cAmber).Bold(true)
+	stNick      = lipgloss.NewStyle().Foreground(cBlue)
+	stMe        = lipgloss.NewStyle().Foreground(cAmber)
+	stMention   = lipgloss.NewStyle().Foreground(cCyan)
+	stMentionMe = lipgloss.NewStyle().Foreground(lipgloss.Color("#000000")).Background(cAmber).Bold(true)
 	stSelected  = lipgloss.NewStyle().Reverse(true)
-	stErr       = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
-	stUnread    = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
-	stBell      = lipgloss.NewStyle().Foreground(lipgloss.Color("203")).Bold(true)
-	// Receipt states, one colour each: read green, working yellow, delivered
-	// cyan (bright, so none of them reads as the grey of plain text).
-	stRead      = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Bold(true)
-	stWorking   = lipgloss.NewStyle().Foreground(lipgloss.Color("226")).Bold(true)
-	stDelivered = lipgloss.NewStyle().Foreground(lipgloss.Color("51")).Bold(true)
-	stBar       = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	stBox       = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("240"))
+	stErr       = lipgloss.NewStyle().Foreground(cRed)
+	stUnread    = lipgloss.NewStyle().Foreground(cAmber).Bold(true)
+	stBell      = lipgloss.NewStyle().Foreground(cRed).Bold(true)
+	stRead      = lipgloss.NewStyle().Foreground(cGreen).Bold(true)
+	stWorking   = lipgloss.NewStyle().Foreground(cGold).Bold(true)
+	stDelivered = lipgloss.NewStyle().Foreground(cSky).Bold(true)
+	stBar       = lipgloss.NewStyle().Foreground(cAmber)
+	stBox       = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(cLine)
 )
 
 const tuiPage = 50 // messages per history page
@@ -319,9 +331,10 @@ func (msg *tuiMessage) addReceipt(kind, who string) {
 
 // receiptStates puts each recipient in their furthest state: read, then
 // working (engaged: a bot has picked the message up), then delivered. The
-// sender's own receipts don't count.
-func receiptStates(msg tuiMessage) (read, working, delivered []string) {
-	seen := map[string]bool{msg.Sender: true}
+// sender's own receipts don't count, and nor do the viewer's: the screen
+// marks every message read as it comes into view, so they'd always be there.
+func receiptStates(msg tuiMessage, me string) (read, working, delivered []string) {
+	seen := map[string]bool{msg.Sender: true, me: true}
 	take := func(names []string) (out []string) {
 		for _, n := range names {
 			if !seen[n] {
@@ -338,8 +351,8 @@ func receiptStates(msg tuiMessage) (read, working, delivered []string) {
 }
 
 // receiptBadge: ✓ read, ◐ working, ↓ delivered, each with a count.
-func receiptBadge(msg tuiMessage) string {
-	read, working, delivered := receiptStates(msg)
+func receiptBadge(msg tuiMessage, me string) string {
+	read, working, delivered := receiptStates(msg, me)
 	var parts []string
 	if len(read) > 0 {
 		parts = append(parts, stRead.Render(fmt.Sprintf("✓%d", len(read))))
@@ -354,8 +367,8 @@ func receiptBadge(msg tuiMessage) string {
 }
 
 // receiptDetail names who is in each state, for the selected message.
-func receiptDetail(msg tuiMessage) string {
-	read, working, delivered := receiptStates(msg)
+func receiptDetail(msg tuiMessage, me string) string {
+	read, working, delivered := receiptStates(msg, me)
 	out := stDim.Render(fmt.Sprintf("#%d", msg.ID))
 	any := false
 	for _, s := range []struct {
@@ -531,7 +544,7 @@ func (m *tuiModel) layout(width int) (lines []string, owner []int) {
 		for _, f := range msg.Files {
 			paras = append(paras, stDim.Render("📎 "+cleanText(f.Filename)+" ("+fmtSize(f.Size)+")"))
 		}
-		if b := receiptBadge(msg); b != "" {
+		if b := receiptBadge(msg, m.me); b != "" {
 			paras[len(paras)-1] += "  " + b
 		}
 		// A bar down the left marks messages that mention me.
@@ -1178,7 +1191,7 @@ func (m *tuiModel) View() tea.View {
 	}
 	foot := stDim.Render(help)
 	if m.sel >= 0 && m.sel < len(m.msgs) && !m.dmMode {
-		foot = receiptDetail(m.msgs[m.sel])
+		foot = receiptDetail(m.msgs[m.sel], m.me)
 	}
 	if m.status != "" {
 		foot = stErr.Render(m.status)
