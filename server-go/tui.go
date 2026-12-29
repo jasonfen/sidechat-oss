@@ -22,21 +22,26 @@ import (
 // hub as /events, with the same room filtering. Bubble Tea v2 picks the
 // colour profile per session, so the package-level styles are safe to share.
 
+// The palette uses only the 16 basic terminal colours (0-15): every terminal
+// draws them and they follow the user's theme. Some terminals that claim
+// xterm-256color ignore 256-colour codes and show them as plain text.
 var (
-	stDim       = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	stTitle     = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
-	stNick      = lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
-	stMe        = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	stMention   = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
-	stMentionMe = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("214")).Bold(true)
+	stDim       = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
+	stTitle     = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
+	stNick      = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
+	stMe        = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	stMention   = lipgloss.NewStyle().Foreground(lipgloss.Color("14"))
+	stMentionMe = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("3")).Bold(true)
 	stSelected  = lipgloss.NewStyle().Reverse(true)
-	stErr       = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
-	stUnread    = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
-	stBell      = lipgloss.NewStyle().Foreground(lipgloss.Color("203")).Bold(true)
-	stRead      = lipgloss.NewStyle().Foreground(lipgloss.Color("71"))
-	stWorking   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	stBar       = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	stBox       = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("240"))
+	stErr       = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
+	stUnread    = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
+	stBell      = lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Bold(true)
+	// Receipt states, one colour each: read green, working yellow, delivered cyan.
+	stRead      = lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true)
+	stWorking   = lipgloss.NewStyle().Foreground(lipgloss.Color("11")).Bold(true)
+	stDelivered = lipgloss.NewStyle().Foreground(lipgloss.Color("14")).Bold(true)
+	stBar       = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
+	stBox       = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("8"))
 )
 
 const tuiPage = 50 // messages per history page
@@ -345,7 +350,7 @@ func receiptBadge(msg tuiMessage) string {
 		parts = append(parts, stWorking.Render(fmt.Sprintf("◐%d", len(working))))
 	}
 	if len(delivered) > 0 {
-		parts = append(parts, stDim.Render(fmt.Sprintf("↓%d", len(delivered))))
+		parts = append(parts, stDelivered.Render(fmt.Sprintf("↓%d", len(delivered))))
 	}
 	return strings.Join(parts, " ")
 }
@@ -353,19 +358,22 @@ func receiptBadge(msg tuiMessage) string {
 // receiptDetail names who is in each state, for the selected message.
 func receiptDetail(msg tuiMessage) string {
 	read, working, delivered := receiptStates(msg)
-	out := fmt.Sprintf("#%d", msg.ID)
+	out := stDim.Render(fmt.Sprintf("#%d", msg.ID))
+	any := false
 	for _, s := range []struct {
 		label string
+		st    lipgloss.Style
 		names []string
-	}{{"✓ read", read}, {"◐ working", working}, {"↓ delivered", delivered}} {
+	}{{"✓ read", stRead, read}, {"◐ working", stWorking, working}, {"↓ delivered", stDelivered, delivered}} {
 		if len(s.names) > 0 {
-			out += " · " + s.label + ": " + cleanText(strings.Join(s.names, ", "))
+			out += stDim.Render(" · ") + s.st.Render(s.label) + ": " + cleanText(strings.Join(s.names, ", "))
+			any = true
 		}
 	}
-	if out == fmt.Sprintf("#%d", msg.ID) {
-		out += " · no receipts yet"
+	if !any {
+		out += stDim.Render(" · no receipts yet")
 	}
-	return out + " · ^R reply · Esc deselect"
+	return out + stDim.Render(" · ^R reply · Esc deselect")
 }
 
 // cleanText drops control characters (C0, DEL, C1) and bidi overrides, so a
@@ -1017,7 +1025,7 @@ func helpLines() []string {
 	for _, c := range tuiCommands {
 		out = append(out, fmt.Sprintf("  %-22s %s", c.name+" "+c.args, c.help))
 	}
-	out = append(out, "", stTitle.Render("Receipts"), "  ✓ read · ◐ working · ↓ delivered", "", stDim.Render("Any key closes this."))
+	out = append(out, "", stTitle.Render("Receipts"), "  "+stRead.Render("✓ read")+" · "+stWorking.Render("◐ working")+" · "+stDelivered.Render("↓ delivered"), "", stDim.Render("Any key closes this."))
 	return out
 }
 
@@ -1172,7 +1180,7 @@ func (m *tuiModel) View() tea.View {
 	}
 	foot := stDim.Render(help)
 	if m.sel >= 0 && m.sel < len(m.msgs) && !m.dmMode {
-		foot = stDim.Render(receiptDetail(m.msgs[m.sel]))
+		foot = receiptDetail(m.msgs[m.sel])
 	}
 	if m.status != "" {
 		foot = stErr.Render(m.status)
