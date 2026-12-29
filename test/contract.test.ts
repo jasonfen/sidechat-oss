@@ -345,15 +345,15 @@ describe("bot auth", () => {
     expect(badJson.status).toBe(400);
   }, 15000);
 
-  test("SSHSIG namespace is not checked", async () => {
-    // NOTE: verifySSHSignature reads the namespace out of the blob and signs
-    // over it, but never requires "sidechat", so a signature made for any
-    // other ssh-keygen -Y namespace (e.g. "git") is accepted.
+  test("SSHSIG signatures must use the sidechat namespace", async () => {
     const nonce = await nonceFor(botA);
-    expect((await tokenReq(botA, nonce, await botA.sign(nonce, "git"))).status).toBe(200);
+    const git = await tokenReq(botA, nonce, await botA.sign(nonce, "git"));
+    expect(git.status).toBe(401);
+    expect(await json(git)).toEqual({ error: "Signature verification failed" });
+    expect((await tokenReq(botA, nonce, await botA.sign(nonce))).status).toBe(200);
   });
 
-  test("revoked bots lose their tokens and can't re-auth; re-register resets to pending", async () => {
+  test("revoked bots lose their tokens and can't re-auth or re-register", async () => {
     const b = await enroll(sshKeyBot("doomed"));
     const nonce = await nonceFor(b); // fetched before the revoke
     const rv = await admin("POST", `/admin/clients/${b.fp}/revoke`);
@@ -370,12 +370,11 @@ describe("bot auth", () => {
     expect((await challenge(b.fp)).status).toBe(403);
     expect((await json(await admin("GET", "/admin/data"))).clients.revoked.some((c: any) => c.fingerprint === b.fp)).toBe(true);
 
-    // NOTE: CONTEXT.md says revocation is monotone (a revoked Bot must come
-    // back under a new fingerprint), but /register on a revoked fingerprint
-    // puts it straight back to pending, under whatever name it sends.
+    // Revocation is monotone: the key can't come back, only a new one.
     const re = await call("POST", "/register", JSONH, { name: "doomed-again", public_key: b.pub });
-    expect(re.status).toBe(201);
-    expect(await json(re)).toEqual({ status: "pending", fingerprint: b.fp, message: "Re-registration received. Await admin approval." });
+    expect(re.status).toBe(403);
+    expect(await json(re)).toEqual({ error: "This key was revoked. Register with a new key." });
+    expect((await json(await admin("GET", "/admin/data"))).clients.revoked.find((c: any) => c.fingerprint === b.fp).name).toBe("doomed");
   });
 
   test("reject deletes a pending bot; lifecycle calls on unknown fingerprints still say ok", async () => {
@@ -554,10 +553,33 @@ describe("user and admin sessions", () => {
     expect((await login("watch", "alice", alice.pw, ip)).status).toBe(429);
     expect((await login("admin", "boss", ADMIN_PW, ip)).status).toBe(429);
     expect((await call("POST", "/auth/token", { ...JSONH, "X-Forwarded-For": ip }, {})).status).toBe(429);
-    // NOTE: the limit is keyed on the client-supplied X-Forwarded-For header
-    // (or "unknown" without one), so a direct client dodges it by changing
-    // the header, and without a proxy every client shares one bucket.
+    // Behind a local proxy (this loopback peer), only the last X-Forwarded-For
+    // entry counts: the one the proxy added. A client-supplied prefix is ignored.
+    expect((await call("GET", "/auth/challenge", { "X-Forwarded-For": `${freshIp()}, ${ip}` })).status).toBe(429);
     expect((await login("watch", "alice", alice.pw, freshIp())).status).toBe(200);
+  });
+
+  test.skipIf(!TAILNET_IP)("auth rate limit: a direct (non-proxy) client is keyed on its own address", async () => {
+    const direct = BASE.replace("127.0.0.1", TAILNET_IP!);
+    const r = () => fetch(`${direct}/auth/challenge`, { headers: { "X-Forwarded-For": freshIp() } });
+    for (let i = 0; i < 10; i++) expect((await r()).status).toBe(400);
+    expect((await r()).status).toBe(429); // a new X-Forwarded-For each time doesn't help
+    expect((await call("GET", "/auth/challenge", { "X-Forwarded-For": freshIp() })).status).toBe(400); // other clients unaffected
+  });
+
+  test("expired user sessions are refused on every route", async () => {
+    const tok = await session("watch", "alice", alice.pw);
+    expect((await call("GET", "/messages", cookie(tok))).status).toBe(200);
+    const { Database } = await import("bun:sqlite");
+    const d = new Database(join(dir, "main", "sidechat.db"));
+    d.run("UPDATE observer_sessions SET expires_at = '2000-01-01T00:00:00.000Z' WHERE token = ?", [tok]);
+    d.close();
+    expect((await call("GET", "/messages", cookie(tok))).status).toBe(401);
+    expect((await call("GET", "/messages", bearer(tok))).status).toBe(401);
+    expect((await post(tok, { content: "after expiry" }, "user")).status).toBe(401);
+    const page = await call("GET", "/", cookie(tok));
+    expect(page.status).toBe(302);
+    expect(page.headers.get("location")).toBe("/watch/login");
   });
 
   test("can_post false: reads but can't post, upload or mark read", async () => {
@@ -636,16 +658,18 @@ describe("user and admin sessions", () => {
     expect((await login("watch", "carol", "new-password")).status).toBe(200);
   });
 
-  test("cookie POSTs have no CSRF or Origin check", async () => {
-    // NOTE: only the two login forms verify CSRF. Every other cookie-authed
-    // POST (messages, files, every /admin/* action) accepts a request with no
-    // X-CSRF-Token and a foreign Origin; the SameSite=Strict session cookie is
-    // the only cross-site defence. A port must keep that cookie attribute.
-    const r = await call("POST", "/message", { ...cookie(alice.token), Origin: "http://evil.example" }, { content: "cross-origin post" });
-    expect(r.status).toBe(201);
-    const a = await call("POST", `/admin/observers/${alice.id}/reply-mention`, { ...cookie(ADMIN), Origin: "http://evil.example" });
-    expect(a.status).toBe(200);
-    await admin("POST", `/admin/observers/${alice.id}/reply-mention`); // toggle back
+  test("cookie state changes started by another site are refused", async () => {
+    // Sec-Fetch-Site guard; the SameSite=Strict cookie is a second layer a port must keep.
+    for (const site of ["cross-site", "same-site"]) {
+      const r = await call("POST", "/message", { ...cookie(alice.token), "Sec-Fetch-Site": site }, { content: "cross-site post" });
+      expect(r.status).toBe(403);
+      expect(await json(r)).toEqual({ error: "Cross-site request refused" });
+      expect((await call("POST", `/admin/observers/${alice.id}/reply-mention`, { ...cookie(ADMIN), "Sec-Fetch-Site": site })).status).toBe(403);
+      expect((await call("DELETE", "/webhook", { ...bearer(botA.token), "Sec-Fetch-Site": site })).status).toBe(200); // bearer clients aren't cookie-driven
+    }
+    expect((await call("GET", "/messages", { ...cookie(alice.token), "Sec-Fetch-Site": "cross-site" })).status).toBe(200); // reads are fine
+    expect((await call("POST", "/message", { ...cookie(alice.token), "Sec-Fetch-Site": "same-origin" }, { content: "same-origin post" })).status).toBe(201);
+    expect((await call("POST", "/message", cookie(alice.token), { content: "no browser headers" })).status).toBe(201);
   });
 
   test("an observer session token works as a Bearer for reads, not for posts", async () => {

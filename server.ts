@@ -437,6 +437,7 @@ async function verifySSHSignature(cryptoKey: CryptoKey, nonce: string, blob: Buf
     // Read namespace (length-prefixed)
     const nsLen = blob.readUInt32BE(o); o += 4;
     const namespace = blob.subarray(o, o + nsLen).toString("utf8"); o += nsLen;
+    if (namespace !== "sidechat") return false; // clients sign with `ssh-keygen -Y sign -n sidechat`
     // Skip reserved (length-prefixed)
     const rsLen = blob.readUInt32BE(o); o += 4 + rsLen;
     // Read hash algorithm (length-prefixed)
@@ -486,8 +487,17 @@ function computeFingerprint(pubkeyLine: string): string {
   return createHash("sha256").update(rawKey).digest("hex");
 }
 
+// The TCP peer's address. X-Forwarded-For is believed only when the peer is a
+// local proxy (loopback or a private IPv4 such as Docker's gateway), and then
+// only its last entry, the one that proxy added. tailscale serve proxies from
+// the host, so in production this is the tailnet client's address.
 function getClientIP(c: Context): string {
-  return c.req.header("x-forwarded-for") ?? "unknown";
+  const peer = ((c.env as any)?.requestIP?.(c.req.raw)?.address ?? "").replace(/^::ffff:/, "");
+  const xff = c.req.header("x-forwarded-for");
+  if (xff && (peer === "" || peer === "::1" || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(peer))) {
+    return xff.split(",").pop()!.trim() || "unknown";
+  }
+  return peer || "unknown";
 }
 
 // --- Structured audit log ---
@@ -930,7 +940,7 @@ function ssePrincipal(sc: SseClient): Principal {
   if (!sc.observerToken) return { username: sc.username, admin: false, superuser: false };
   const s = db.query(
     `SELECT os.superuser, o.role FROM observer_sessions os JOIN observers o ON o.id = os.observer_id
-     WHERE os.token = ? AND o.status = 'active'`
+     WHERE os.token = ? AND o.status = 'active' AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
   ).get(sc.observerToken) as { superuser: number; role: string } | null;
   if (!s) return { username: "", admin: false, superuser: false };
   const admin = s.role === "admin";
@@ -3693,6 +3703,23 @@ app.use("*", async (c, next) => {
   c.header("Referrer-Policy", "strict-origin-when-cross-origin");
 });
 
+// Cross-site request guard for cookie sessions. A browser marks every request
+// with Sec-Fetch-Site; refuse state changes another site (or another *.ts.net
+// host, which is "same-site") started. Bearer-token clients and non-browser
+// clients without the header are unaffected.
+// ponytail: relies on Sec-Fetch-Site (all current browsers); add an Origin check if older browsers matter.
+app.use("*", async (c, next) => {
+  const m = c.req.method;
+  if (m !== "GET" && m !== "HEAD" && m !== "OPTIONS" && !c.req.header("authorization")) {
+    const site = c.req.header("sec-fetch-site");
+    if (site === "cross-site" || site === "same-site") {
+      logEvent("session.denied", { ip: getClientIP(c), reason: "cross_site", path: c.req.path, method: m });
+      return c.json({ error: "Cross-site request refused" }, 403);
+    }
+  }
+  await next();
+});
+
 // POST /csp-report — CSP violation reporter
 app.post("/csp-report", async (c) => {
   try {
@@ -3738,7 +3765,7 @@ app.get("/watch/login", (c) => {
       `SELECT os.*, o.status FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
        WHERE os.token = ? AND o.status = 'active'
-       AND (os.expires_at IS NULL OR os.expires_at > datetime('now'))`
+       AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
     ).get(token);
     if (session) return c.redirect("/");
   }
@@ -4345,7 +4372,7 @@ async function requirePostSession(c: Context, next: Next) {
       `SELECT os.*, o.username, o.status, o.can_post, o.role
        FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
-       WHERE os.token = ? AND o.status = 'active'`
+       WHERE os.token = ? AND o.status = 'active' AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
     ).get(observerToken) as any;
     if (obsSession) {
       if (!obsSession.can_post) return c.json({ error: "Observer not authorized to post" }, 403);
@@ -4388,7 +4415,7 @@ async function requireSessionOrObserver(c: Context, next: Next) {
       `SELECT os.*, o.username, o.status, o.can_post, o.role
        FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
-       WHERE os.token = ? AND o.status = 'active'`
+       WHERE os.token = ? AND o.status = 'active' AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
     ).get(token) as any;
     if (obsSession) {
       db.run("UPDATE observers SET last_seen = ?, last_ip = ? WHERE id = ?",
@@ -4406,7 +4433,7 @@ async function requireSessionOrObserver(c: Context, next: Next) {
       `SELECT os.*, o.username, o.status, o.can_post, o.role
        FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
-       WHERE os.token = ? AND o.status = 'active'`
+       WHERE os.token = ? AND o.status = 'active' AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
     ).get(cookieToken) as any;
     if (obsSession) {
       db.run("UPDATE observers SET last_seen = ?, last_ip = ? WHERE id = ?",
@@ -4429,7 +4456,7 @@ async function requireObserver(c: Context, next: Next) {
     `SELECT os.*, o.username, o.status, o.can_post, o.role
      FROM observer_sessions os
      JOIN observers o ON o.id = os.observer_id
-     WHERE os.token = ?`
+     WHERE os.token = ? AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
   ).get(token) as any;
   if (!session || session.status === "revoked") return c.redirect("/watch/login");
 
@@ -4495,14 +4522,8 @@ app.post("/register", async (c) => {
   if (existing) {
     if (existing.status === "active") return c.json({ error: "Already registered" }, 409);
     if (existing.status === "pending") return c.json({ status: "pending", fingerprint }, 200);
-    if (existing.status === "revoked") {
-      // Allow re-registration: reset to pending with new name
-      db.run(
-        "UPDATE clients SET name = ?, status = 'pending', approved_at = NULL, source_ip = ?, registered_at = ? WHERE fingerprint = ?",
-        [body.name, getClientIP(c), new Date().toISOString(), fingerprint]
-      );
-      return c.json({ status: "pending", fingerprint, message: "Re-registration received. Await admin approval." }, 201);
-    }
+    // Revocation is permanent: a revoked Bot comes back only under a new key.
+    if (existing.status === "revoked") return c.json({ error: "This key was revoked. Register with a new key." }, 403);
   }
 
   db.run(
