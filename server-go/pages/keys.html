@@ -27,16 +27,12 @@
   .section { margin-bottom: 32px; }
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--txt-3); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
-  td { padding: 8px 10px; border-bottom: 1px solid var(--ink-2); font-size: 13px; vertical-align: middle; word-break: break-all; }
-  .fp { color: var(--txt-2); font-size: 12px; }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--ink-2); font-size: 13px; vertical-align: middle; }
+  .fp { color: var(--txt-2); font-size: 12px; word-break: break-all; }
+  td.when { white-space: nowrap; }
+  @media (max-width: 600px) { .wide { display: none; } th, td { padding: 8px 6px; } }
   .empty { color: var(--txt-3); font-style: italic; padding: 12px 10px; }
-  textarea, input { width: 100%; padding: 8px 10px; background: #010409; border: 1px solid var(--line-2); border-radius: var(--r); color: var(--txt); font-family: inherit; font-size: 13px; outline: none; }
-  textarea { height: 90px; resize: vertical; margin-bottom: 8px; }
-  textarea:focus, input:focus { border-color: var(--signal-dim); }
-  .row { display: flex; gap: 8px; }
-  .row input { flex: 1; }
-  button { padding: 6px 14px; border-radius: var(--r); font-family: inherit; font-size: 12px; cursor: pointer; background: none; border: 1px solid var(--line-2); color: var(--txt); }
-  button.add { background: var(--signal); border-color: var(--signal); color: #14120b; font-weight: 600; }
+  button { padding: 6px 14px; border-radius: var(--r); font-family: inherit; font-size: 12px; cursor: pointer; background: none; border: 1px solid var(--line-2); color: var(--txt); white-space: nowrap; }
   button.remove { border-color: #da3633; color: var(--alert); }
   #msg { margin-top: 8px; font-size: 13px; min-height: 18px; }
   #msg.error { color: var(--alert); } #msg.ok { color: var(--ok); }
@@ -67,7 +63,7 @@
   var SSH_PORT = {{.SSHPort}};
   function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
   function say(text, cls) { var m = document.getElementById('msg'); m.textContent = text; m.className = cls; }
-  function when(iso) { return iso ? new Date(iso).toLocaleString() : 'never'; }
+  function when(iso) { return iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : 'never'; }
   var cmd = document.getElementById('ssh-cmd');
   if (SSH_PORT) {
     cmd.textContent = 'Connect with: ';
@@ -84,11 +80,11 @@
         if (!d) return;
         document.getElementById('who').textContent = '· ' + d.username;
         if (!d.keys.length) { document.getElementById('keys').innerHTML = '<div class="empty">No keys yet</div>'; return; }
-        var html = '<table><tr><th>Label</th><th>Type</th><th>Fingerprint</th><th>Added</th><th>Last used</th><th></th></tr>';
+        var html = '<table><tr><th>Label</th><th class="wide">Type</th><th>Fingerprint</th><th>Added</th><th class="wide">Last used</th><th></th></tr>';
         d.keys.forEach(function(k) {
-          html += '<tr><td>' + esc(k.label || '') + '</td><td>' + esc(k.type) + '</td><td class="fp">' + esc(k.fingerprint) +
-            '</td><td>' + esc(when(k.added_at)) + (k.added_by !== d.username ? ' <span class="fp">by ' + esc(k.added_by) + '</span>' : '') +
-            '</td><td>' + esc(when(k.last_used_at)) + '</td><td><button class="remove" data-key-id="' + esc(k.id) + '">Remove</button></td></tr>';
+          html += '<tr><td>' + esc(k.label || '') + '</td><td class="wide">' + esc(k.type) + '</td><td class="fp">' + esc(k.fingerprint) +
+            '</td><td class="when">' + esc(when(k.added_at)) + (k.added_by !== d.username ? ' <span class="fp">by ' + esc(k.added_by) + '</span>' : '') +
+            '</td><td class="when wide">' + esc(when(k.last_used_at)) + '</td><td><button class="remove" data-key-id="' + esc(k.id) + '">Remove</button></td></tr>';
         });
         document.getElementById('keys').innerHTML = html + '</table>';
       })
