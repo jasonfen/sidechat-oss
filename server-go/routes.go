@@ -1,0 +1,63 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"os"
+)
+
+// routes registers every route, in server.ts order. Anything not here is
+// Hono's plain-text 404 (the "/" catch-all also turns Go's 405 for a known
+// path with another method into that 404, as Hono does).
+func routes(mux *http.ServeMux) {
+	mux.HandleFunc("/", notFound)
+
+	mux.HandleFunc("POST /csp-report", handleCspReport)
+
+	mux.HandleFunc("GET /watch/login", handleWatchLoginPage)
+	mux.HandleFunc("POST /watch/login", handleWatchLogin)
+	mux.HandleFunc("POST /watch/logout", requireObserver(handleWatchLogout))
+
+	mux.HandleFunc("GET /version", handleVersion)
+	mux.HandleFunc("GET /install/version", handleInstallVersion)
+	mux.HandleFunc("GET /install/mcp-version", handleMcpVersion)
+	mux.HandleFunc("GET /health", handleHealth)
+
+	mux.HandleFunc("GET /install/commands/{file}", installFile("/commands", "file", installMdRe))
+	mux.HandleFunc("GET /install/agents/{file}", installFile("/agents", "file", installMdRe))
+	mux.HandleFunc("GET /install/hooks/{script}", installFile("/hooks", "script", installHookRe))
+	mux.HandleFunc("GET /install/claude-md-block", fixedInstallFile("claude-md-block.md"))
+	mux.HandleFunc("GET /install/sc-cheatsheet.md", fixedInstallFile("sc-cheatsheet.md"))
+	mux.HandleFunc("GET /install/{script}", installFile("", "script", installScriptRe))
+
+	mux.HandleFunc("POST /register", handleRegister)
+	mux.HandleFunc("GET /auth/challenge", handleAuthChallenge)
+	mux.HandleFunc("POST /auth/token", handleAuthToken)
+
+	mux.HandleFunc("GET /admin/login", handleAdminLoginPage)
+	mux.HandleFunc("POST /admin/login", handleAdminLogin)
+	mux.HandleFunc("POST /admin/logout", requireAdmin(handleAdminLogout))
+
+	mux.HandleFunc("POST /admin/clients/{fingerprint}/approve", requireAdmin(handleClientApprove))
+	mux.HandleFunc("POST /admin/clients/{fingerprint}/reject", requireAdmin(handleClientReject))
+	mux.HandleFunc("POST /admin/clients/{fingerprint}/revoke", requireAdmin(handleClientRevoke))
+	mux.HandleFunc("POST /admin/clients/{fingerprint}/clear-webhook", requireAdmin(handleClientClearWebhook))
+	mux.HandleFunc("POST /admin/clients/{fingerprint}/reply-mention", requireAdmin(handleClientReplyMention))
+	mux.HandleFunc("POST /admin/observers", requireAdmin(handleCreateObserver))
+
+	mux.HandleFunc("GET /static/{filename}", handleStatic)
+}
+
+// `sidechat hash-password <pw>` prints a bcrypt hash Bun.password.verify
+// accepts (for docker-entrypoint.sh's ADMIN_PASSWORD).
+func hashPasswordCmd(args []string) {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: sidechat hash-password <password>")
+		os.Exit(2)
+	}
+	h, err := bunPasswordHash(args[0], 10)
+	if err != nil {
+		fatal(err)
+	}
+	fmt.Println(h)
+}
