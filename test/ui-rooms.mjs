@@ -65,6 +65,20 @@ await obs.waitForSelector("text=psst bot1");
 const pend = (await (await api("GET", "/messages/pending-mentions", { tok: "tok-bot1" })).json()).messages;
 ok(pend.some(m => m.content === "psst bot1" && m.room.startsWith("dm:")), "bot1 gets the DM as a pending mention");
 
+// Scrolling away from the top while older history is still loading must not
+// snap the view back up when it lands (2026-12-29: the DM couldn't reach its
+// newest messages).
+for (let i = 0; i < 40; i++) await api("POST", "/message", { tok: "tok-bot1", body: { content: `dm filler ${i}`, room: "@obs" } });
+await obs.reload(); await obs.waitForSelector("text=dm filler 39");
+await obs.route("**/messages?since=*", async r => { await new Promise(s => setTimeout(s, 400)); await r.continue(); });
+await obs.evaluate(() => { document.getElementById("messages").scrollTop = 0; });
+await obs.waitForTimeout(100);
+await obs.evaluate(() => { const m = document.getElementById("messages"); m.scrollTop = m.scrollHeight; });
+await obs.waitForTimeout(1500);
+const gap = await obs.evaluate(() => { const m = document.getElementById("messages"); return m.scrollHeight - m.scrollTop - m.clientHeight; });
+await obs.unroute("**/messages?since=*");
+ok(gap < 40, `a history load landing after you scroll down keeps you at the bottom (gap ${gap}px)`);
+
 // Admin: superuser off hides the DM, on shows it read-only.
 const boss = await pageAs("tok-boss");
 await boss.goto(BASE + "/");

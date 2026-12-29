@@ -949,6 +949,7 @@
   var pendingFilesEl = document.getElementById('pending-files');
   var pendingFiles = []; // { id, filename, size }
   var seen = new Set();
+  var newestTimestamp = ''; // ISO; the newest message drawn, for the reconnect catch-up
   var msgReceipts = {};
   var msgContentCache = {};
   var replyingToId = null;
@@ -1758,6 +1759,7 @@
   function renderMessage(msg) {
     if (seen.has(msg.id)) return;
     seen.add(msg.id);
+    if (!newestTimestamp || msg.timestamp > newestTimestamp) newestTimestamp = msg.timestamp;
     var d = new Date(msg.timestamp);
     var pad2 = function(n) { return n < 10 ? '0' + n : '' + n; };
     var dateKey = d.getFullYear() + '-' + pad2(d.getMonth()+1) + '-' + pad2(d.getDate());
@@ -1994,24 +1996,22 @@
   function loadMessagesSince(sinceDate) {
     if (loadingOlder) return Promise.resolve();
     loadingOlder = true;
-    var topMsg = messagesEl.querySelector('.msg');
-    var topMsgId = topMsg ? topMsg.getAttribute('data-msg-id') : null;
     var sinceISO = sinceDate.toISOString();
     return fetch('/messages?since=' + encodeURIComponent(sinceISO) + '&' + ROOM_Q, { credentials: 'same-origin' })
       .then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function(data) {
+        oldestLoadedTimestamp = sinceDate;
+        // Nothing older came back: leave the list (and the scroll) alone.
+        if (!data.messages.some(function(m) { return !seen.has(m.id); })) return;
+        // Keep the view where the user is NOW, measured from the bottom, so a
+        // load that lands after they scrolled away from the top doesn't pull
+        // them back up (it did, 2026-12-29).
+        var fromBottom = messagesEl.scrollHeight - messagesEl.scrollTop;
         seen.clear();
         lastRenderedDate = '';
         messagesEl.innerHTML = '';
-        oldestLoadedTimestamp = sinceDate;
         data.messages.forEach(renderMessage);
-        // Anchor the scroll to where the user was looking, if possible.
-        if (topMsgId) {
-          var el = document.querySelector('[data-msg-id="' + topMsgId + '"]');
-          if (el) el.scrollIntoView({ behavior: 'auto', block: 'start' });
-        } else {
-          messagesEl.scrollTop = messagesEl.scrollHeight;
-        }
+        messagesEl.scrollTop = messagesEl.scrollHeight - fromBottom;
       })
       .finally(function() { loadingOlder = false; });
   }
@@ -2316,12 +2316,22 @@
   });
 
   // SSE
+  var sseConnectedBefore = false;
   function connectSSE() {
     var es = new EventSource('/events?token=' + encodeURIComponent(SC_TOKEN));
 
     es.addEventListener('connected', function(e) {
       dot.className = 'dot connected';
       statusText.textContent = 'Connected';
+      // After a drop (restart, Wi-Fi, sleep) fetch what arrived meanwhile;
+      // renderMessage skips the ones already shown.
+      if (sseConnectedBefore && newestTimestamp) {
+        fetch('/messages?since=' + encodeURIComponent(newestTimestamp) + '&' + ROOM_Q, { credentials: 'same-origin' })
+          .then(function(r) { return r.ok ? r.json() : { messages: [] }; })
+          .then(function(data) { data.messages.forEach(renderMessage); })
+          .catch(function() {});
+      }
+      sseConnectedBefore = true;
     });
 
     es.addEventListener('message', function(e) {
