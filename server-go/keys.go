@@ -153,29 +153,6 @@ func handleKeysData(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, obj("username", o.Get("username"), "keys", keysOf(o.Get("observer_id")), "ssh_port", sshShownPort()))
 }
 
-// POST /keys {public_key, label?}
-func handleKeysAdd(w http.ResponseWriter, r *http.Request) {
-	// Failed adds share the login limiter, so the form can't be used to probe
-	// which keys are linked to someone.
-	if checkAuthRateLimit(w, r) {
-		return
-	}
-	body, ok := parseJsonBody(w, r)
-	if !ok {
-		return
-	}
-	o := st(r).observer
-	status, resp := linkKey(o.Get("observer_id"), jsGet(body, "public_key"), jsGet(body, "label"), o.Str("username"))
-	if status != 201 {
-		recordAuthFailure(r)
-	}
-	if status == 201 {
-		k := resp.Get("key").(Row)
-		logEvent("ssh_key.added", "username", o.Get("username"), "fingerprint", k.Get("fingerprint"), "type", k.Get("type"), "added_by", o.Get("username"), "ip", getClientIP(r))
-	}
-	writeJSON(w, status, resp)
-}
-
 // DELETE /keys/:id — one of the caller's own keys.
 func handleKeysDelete(w http.ResponseWriter, r *http.Request) {
 	o := st(r).observer
@@ -222,25 +199,6 @@ func handleAdminKeys(w http.ResponseWriter, r *http.Request) {
 	if o := adminKeyTarget(w, r); o != nil {
 		writeJSON(w, 200, obj("username", o.Get("username"), "keys", keysOf(o.Get("id"))))
 	}
-}
-
-// POST /admin/observers/:id/keys {public_key, label?}
-func handleAdminKeysAdd(w http.ResponseWriter, r *http.Request) {
-	o := adminKeyTarget(w, r)
-	if o == nil {
-		return
-	}
-	body, ok := parseJsonBody(w, r)
-	if !ok {
-		return
-	}
-	admin := st(r).adminUsername
-	status, resp := linkKey(o.Get("id"), jsGet(body, "public_key"), jsGet(body, "label"), admin)
-	if status == 201 {
-		k := resp.Get("key").(Row)
-		logEvent("ssh_key.added", "username", o.Get("username"), "fingerprint", k.Get("fingerprint"), "type", k.Get("type"), "added_by", admin, "admin_session_id", adminSid(r), "ip", getClientIP(r))
-	}
-	writeJSON(w, status, resp)
 }
 
 // DELETE /admin/observers/:id/keys/:keyId

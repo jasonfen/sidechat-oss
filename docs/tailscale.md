@@ -119,7 +119,7 @@ services:
 }
 ```
 
-No `ports:` mapping is needed: the sidecar owns the network, and nothing is published on the host.
+No `ports:` mapping is needed: the sidecar owns the network, and nothing is published on the host. The sidecar reads `serve.json` when it starts, so restart it after editing the file.
 
 ## What SideChat relies on
 

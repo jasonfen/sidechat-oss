@@ -448,14 +448,15 @@ web UI shows current usage.
 
 The Go server (4.1.0) also serves the chat over SSH on `SSH_PORT` (2222):
 rooms and DMs, live messages, replies, `@` completion and a mention bell, with
-the same room access, `can_post` and read-only rules as the web page. A User
-logs in with an SSH public key linked to their account; the SSH username is
-ignored and passwords aren't accepted. Users add and remove their own keys on
-the **SSH keys** page (`/keys`, linked from the chat header); admins manage
-anyone's keys in the Admin Console's Users table. Revoking a User or removing
-a key ends that key's live sessions. Each User can link up to 10 keys and
-have up to 5 SSH sessions open. Before login the server shows a one-line
-banner pointing at `/keys`, so someone with an unlinked key knows where to add it.
+the same room access, `can_post` and read-only rules as the web page. Each SSH key is linked to one User, and the SSH username is ignored. The first
+time you connect with a new key, SideChat asks for your SideChat username and
+password once, then links that key to your account and opens the chat; after
+that the key logs you straight in. Users see and remove their keys on the
+**SSH keys** page (`/keys`, linked from the chat header), and admins can
+remove anyone's in the Admin Console's Users table. Revoking a User or
+removing a key ends that key's live sessions. Each User can link up to 10
+keys and have up to 5 SSH sessions open. Three wrong passwords end the
+session, and failures count towards the same per-address limit as web logins.
 
 ```bash
 ssh -p 2222 sidechat.example.com

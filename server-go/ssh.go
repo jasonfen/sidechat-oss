@@ -60,7 +60,8 @@ func addrIP(a net.Addr) string {
 
 // sshAuth is the public-key callback. It runs for every key a client offers,
 // before the client has proved it holds the key, so it only answers yes/no;
-// the session re-checks the key it actually authenticated with.
+// the session re-checks the key it actually authenticated with. Unlinked
+// keys are let in to the link screen; only keys of inactive Users are refused.
 func sshAuth(ctx ssh.Context, key ssh.PublicKey) (ok bool) {
 	defer func() {
 		if e := recover(); e != nil {
@@ -69,7 +70,7 @@ func sshAuth(ctx ssh.Context, key ssh.PublicKey) (ok bool) {
 		}
 	}()
 	fp := gossh.FingerprintSHA256(key)
-	if _, reason := keyOwner(fp); reason != "" {
+	if _, reason := keyOwner(fp); reason != "" && reason != "unknown_key" {
 		logEvent("ssh.denied", "fingerprint", fp, "reason", reason, "ip", addrIP(ctx.RemoteAddr()))
 		return false
 	}
@@ -150,23 +151,51 @@ func sshProgram(s ssh.Session) *tea.Program {
 	}
 	fp := gossh.FingerprintSHA256(pk)
 	owner, reason := keyOwner(fp)
+	if reason == "unknown_key" {
+		lm := newLinkModel(s, pk, fp, ip)
+		lm.prog = tea.NewProgram(lm, bm.MakeOptions(s)...)
+		return lm.prog
+	}
 	if owner == nil {
 		logEvent("ssh.denied", "fingerprint", fp, "reason", reason, "ip", ip)
-		ctx.SetValue(sshCtxKey("end"), unknownKeyScreen(fp, reason))
+		ctx.SetValue(sshCtxKey("end"), inactiveKeyScreen(fp))
 		return nil
 	}
+	// The chat model must exist before its program, and beginChat needs the
+	// program, so start from an empty holder and swap the chat in on Init.
+	h := &chatHolder{}
+	prog := tea.NewProgram(h, bm.MakeOptions(s)...)
+	chat, deny := beginChat(s, prog, owner, fp, ip)
+	if chat == nil {
+		ctx.SetValue(sshCtxKey("end"), deny)
+		return nil
+	}
+	h.chat = chat
+	return prog
+}
+
+// chatHolder hands over to the chat model on its first Update.
+type chatHolder struct{ chat *tuiModel }
+
+func (h *chatHolder) Init() tea.Cmd                           { return h.chat.Init() }
+func (h *chatHolder) Update(msg tea.Msg) (tea.Model, tea.Cmd) { return h.chat.Update(msg) }
+func (h *chatHolder) View() tea.View                          { return h.chat.View() }
+
+// beginChat admits a User's session (the session cap), records the login,
+// and starts their chat model, registered so revoking the User or removing
+// the key ends it. It returns nil and the message to show when refused.
+func beginChat(s ssh.Session, prog *tea.Program, owner Row, fp, ip string) (*tuiModel, string) {
 	if sshLiveCountFor(owner.Int("id")) >= maxSSHSessionsPerUser {
 		logEvent("ssh.denied", "fingerprint", fp, "reason", "too_many_sessions", "ip", ip)
-		ctx.SetValue(sshCtxKey("end"), fmt.Sprintf("SideChat: you already have %d SSH sessions open. Close one and try again.\r\n", maxSSHSessionsPerUser))
-		return nil
+		return nil, fmt.Sprintf("SideChat: you already have %d SSH sessions open. Close one and try again.\r\n", maxSSHSessionsPerUser)
 	}
 	now := nowISO()
 	mustExec("UPDATE user_keys SET last_used_at = ? WHERE fingerprint = ?", now, fp)
 	mustExec("UPDATE observers SET last_seen = ?, last_ip = ? WHERE id = ?", now, ip, owner.Get("id"))
 	logEvent("ssh.login", "username", owner.Get("username"), "fingerprint", fp, "ip", ip)
 
+	ctx := s.Context()
 	m := newTUI(owner.Int("id"), owner.Str("username"))
-	prog := tea.NewProgram(m, bm.MakeOptions(s)...)
 	live := &sshLive{observerID: owner.Int("id"), username: owner.Str("username"), fp: fp, ip: ip, sess: s, prog: prog, start: time.Now()}
 	sshMu.Lock()
 	sshLives[live] = true
@@ -179,25 +208,13 @@ func sshProgram(s ssh.Session) *tea.Program {
 		delete(sshLives, live)
 		sshMu.Unlock()
 	}()
-	return prog
+	return m, ""
 }
 
-func keysPageURL() string {
-	if cfg.PublicURL != "" {
-		return strings.TrimRight(cfg.PublicURL, "/") + "/keys"
-	}
-	return "/keys on the SideChat web page"
-}
-
-func unknownKeyScreen(fp, reason string) string {
-	where := keysPageURL()
-	head := "This SSH key isn't linked to a SideChat account."
-	if reason == "inactive_user" {
-		head = "The SideChat account this SSH key belongs to is not active."
-	}
-	return "SideChat: " + head + "\r\n\r\n  Key fingerprint: " + fp + "\r\n\r\n" +
-		"Sign in on the web and add your public key at " + where + ",\r\n" +
-		"or ask an admin to add it for you (Admin Console, Users).\r\n"
+// inactiveKeyScreen is shown when a key's User was revoked between auth and
+// the session starting (auth refuses them otherwise).
+func inactiveKeyScreen(fp string) string {
+	return "SideChat: the account this SSH key belongs to is not active.\r\n\r\n  Key fingerprint: " + fp + "\r\n"
 }
 
 // sshAfter runs once the screen has gone: it prints why the server ended the
@@ -241,8 +258,6 @@ func startSSH() (stop func()) {
 	hostKey := filepath.Join(filepath.Dir(cfg.DBPath), "ssh_host_ed25519")
 	srv, err := wish.NewServer(
 		wish.WithHostKeyPath(hostKey),
-		// Shown before auth, so someone with an unlinked key learns where to add it.
-		wish.WithBanner("SideChat: log in with an SSH key linked at "+keysPageURL()+"\n"),
 		wish.WithPublicKeyAuth(sshAuth),
 		// Middlewares run last to first: logging, active terminal, the screen,
 		// then sshAfter once the screen is gone. recover keeps a panic in one

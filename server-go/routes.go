@@ -23,7 +23,6 @@ func routes(mux *http.ServeMux) {
 	// SSH keys (4.1.0): a User's own, for the SSH screen.
 	mux.HandleFunc("GET /keys", requireObserver(handleKeysPage))
 	mux.HandleFunc("GET /keys/data", requireObserver(handleKeysData))
-	mux.HandleFunc("POST /keys", requireObserver(handleKeysAdd))
 	mux.HandleFunc("DELETE /keys/{id}", requireObserver(handleKeysDelete))
 
 	mux.HandleFunc("GET /version", handleVersion)
@@ -61,7 +60,6 @@ func routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/observers/{id}/demote", requireAdmin(handleObserverDemote))
 	mux.HandleFunc("GET /admin/observers/key-counts", requireAdmin(handleAdminKeyCounts))
 	mux.HandleFunc("GET /admin/observers/{id}/keys", requireAdmin(handleAdminKeys))
-	mux.HandleFunc("POST /admin/observers/{id}/keys", requireAdmin(handleAdminKeysAdd))
 	mux.HandleFunc("DELETE /admin/observers/{id}/keys/{keyId}", requireAdmin(handleAdminKeysDelete))
 	mux.HandleFunc("POST /admin/settings/files", requireAdmin(handleAdminFileSettings))
 

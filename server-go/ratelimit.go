@@ -31,17 +31,7 @@ var (
 // checkAuthRateLimit writes the 429 and returns true when this IP is over
 // the limit.
 func checkAuthRateLimit(w http.ResponseWriter, r *http.Request) bool {
-	ip := getClientIP(r)
-	now := time.Now()
-	authRateMu.Lock()
-	rec := authRateLimit[ip]
-	limited := rec != nil && rec.resetAt.After(now) && rec.count >= authRateMax
-	var retryAfter int64
-	if limited {
-		ms := rec.resetAt.Sub(now).Milliseconds()
-		retryAfter = max(1, (ms+999)/1000)
-	}
-	authRateMu.Unlock()
+	limited, retryAfter := authRateLimited(getClientIP(r))
 	if !limited {
 		return false
 	}
@@ -50,8 +40,23 @@ func checkAuthRateLimit(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
-func recordAuthFailure(r *http.Request) {
-	ip := getClientIP(r)
+// authRateLimited reports whether ip is over the limit, and the seconds left.
+func authRateLimited(ip string) (limited bool, retryAfter int64) {
+	now := time.Now()
+	authRateMu.Lock()
+	rec := authRateLimit[ip]
+	limited = rec != nil && rec.resetAt.After(now) && rec.count >= authRateMax
+	if limited {
+		ms := rec.resetAt.Sub(now).Milliseconds()
+		retryAfter = max(1, (ms+999)/1000)
+	}
+	authRateMu.Unlock()
+	return limited, retryAfter
+}
+
+func recordAuthFailure(r *http.Request) { recordAuthFailureIP(getClientIP(r)) }
+
+func recordAuthFailureIP(ip string) {
 	now := time.Now()
 	authRateMu.Lock()
 	defer authRateMu.Unlock()

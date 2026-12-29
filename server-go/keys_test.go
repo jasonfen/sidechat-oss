@@ -146,12 +146,54 @@ func TestSSHPublicKeyAuth(t *testing.T) {
 	if err := dial(known); err != nil {
 		t.Errorf("known key refused: %v", err)
 	}
-	for name, s := range map[string]gossh.Signer{"unknown": unknown, "revoked user": revoked} {
-		if err := dial(s); err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
-			t.Errorf("%s key: want refused, got %v", name, err)
-		}
+	if err := dial(unknown); err != nil {
+		t.Errorf("unknown key: want let in to the link screen, got %v", err)
+	}
+	if err := dial(revoked); err == nil || !strings.Contains(err.Error(), "unable to authenticate") {
+		t.Errorf("revoked user's key: want refused, got %v", err)
 	}
 	if r := mustRow("SELECT last_used_at FROM user_keys WHERE observer_id = 1"); r.Get("last_used_at") != nil {
 		t.Error("last_used_at is set only once a session starts, not at the handshake")
+	}
+}
+
+// The link screen's credential check: wrong passwords and revoked accounts
+// don't link, the right password links the session's key, and the third
+// failure ends the session.
+func TestLinkCheck(t *testing.T) {
+	roomsTestDB(t)
+	authRateMu.Lock()
+	authRateLimit = map[string]*rateRec{}
+	authRateMu.Unlock()
+	h, err := bunPasswordHash("right-password", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustExec("UPDATE observers SET password_hash = ?", h)
+	mustExec("UPDATE observers SET status = 'revoked' WHERE username = 'reader'")
+	s, line := newTestKey(t)
+	fp := gossh.FingerprintSHA256(s.PublicKey())
+	m := &linkModel{keyLine: line, fp: fp, ip: "192.0.2.9"}
+	run := func(u, p string) linkResult { return m.check(u, p)().(linkResult) }
+
+	if r := run("reader", "right-password"); r.owner != nil || !strings.Contains(r.err, "revoked") {
+		t.Errorf("revoked account: %+v", r)
+	}
+	if r := run("alice", "wrong"); r.owner != nil || r.quit {
+		t.Errorf("wrong password on try 2: %+v", r)
+	}
+	if mustRow("SELECT 1 FROM user_keys WHERE fingerprint = ?", fp) != nil {
+		t.Fatal("key linked without the right password")
+	}
+	if r := run("alice", "right-password"); r.owner == nil || r.owner.Str("username") != "alice" {
+		t.Fatalf("right password: %+v", r)
+	}
+	if k := mustRow("SELECT observer_id FROM user_keys WHERE fingerprint = ?", fp); k == nil || k.Int("observer_id") != 1 {
+		t.Error("key not linked to alice")
+	}
+
+	m2 := &linkModel{keyLine: line, fp: fp, ip: "192.0.2.10", tries: maxLinkTries - 1}
+	if r := m2.check("alice", "wrong")().(linkResult); !r.quit {
+		t.Errorf("last try should disconnect: %+v", r)
 	}
 }

@@ -232,7 +232,7 @@
       var roleBadge = '<span class="badge ' + (role === 'admin' ? 'role-admin' : 'role-observer') + '">' + (role === 'observer' ? 'user' : role) + '</span>';
       html += '<tr><td>' + esc(o.username) + '</td><td>' + roleBadge + '</td><td>' + statusBadge + '</td><td>' + (o.can_post ? 'yes' : 'no') + '</td><td>' + relTime(o.last_seen) + '</td><td>' + esc(o.last_ip || '') + '</td>';
       html += '<td>' + replyMentionBtn(o.auto_mention_replies_to_me, 'observer-reply-mention', 'data-observer-id="' + esc(String(o.id)) + '"') + '</td>';
-      html += '<td><button class="btn" data-keys-toggle="' + esc(String(o.id)) + '" title="View, add or remove this user\'s SSH keys">' + (keyCounts[o.id] || 0) + (keysOpen[o.id] ? ' ▴' : ' ▾') + '</button></td>';
+      html += '<td><button class="btn" data-keys-toggle="' + esc(String(o.id)) + '" title="View or remove this user\'s SSH keys">' + (keyCounts[o.id] || 0) + (keysOpen[o.id] ? ' ▴' : ' ▾') + '</button></td>';
       if (o.status === 'active') {
         var actions = '';
         if (role === 'admin') {
@@ -259,9 +259,7 @@
   var keysOpen = {};  // observer id -> keys array (or [] while loading)
   function keysPanelHtml(id) {
     return '<div id="keys-list-' + esc(String(id)) + '">' + keysListHtml(id) + '</div>' +
-      '<div class="create-form" style="margin-top:8px;margin-bottom:0;"><div class="field" style="flex:1"><label>Public key</label><input id="key-line-' + esc(String(id)) + '" type="text" placeholder="ssh-ed25519 AAAA... comment" style="width:100%" /></div>' +
-      '<div class="field"><label>Label</label><input id="key-label-' + esc(String(id)) + '" type="text" /></div>' +
-      '<button class="btn-create" data-key-add="' + esc(String(id)) + '">Add Key</button></div>';
+      '<div class="dim" style="margin-top:6px">Users add keys by connecting over SSH and signing in.</div>';
   }
   function keysListHtml(id) {
     var keys = keysOpen[id] || [];
@@ -291,20 +289,6 @@
     if (id) {
       if (keysOpen[id]) { delete keysOpen[id]; } else { keysOpen[id] = []; loadKeys(id); }
       renderObservers(lastObservers);
-      return true;
-    }
-    id = t.getAttribute('data-key-add');
-    if (id) {
-      var line = document.getElementById('key-line-' + id).value.trim();
-      if (!line) { toast('Paste a public key', 'error'); return true; }
-      roomApi('POST', '/admin/observers/' + encodeURIComponent(id) + '/keys', { public_key: line, label: document.getElementById('key-label-' + id).value.trim() || undefined })
-        .then(function(d) {
-          toast('Added ' + d.key.fingerprint);
-          document.getElementById('key-line-' + id).value = '';
-          document.getElementById('key-label-' + id).value = '';
-          loadKeys(id);
-        })
-        .catch(function(e) { toast(e.message, 'error'); });
       return true;
     }
     var kid = t.getAttribute('data-key-remove');

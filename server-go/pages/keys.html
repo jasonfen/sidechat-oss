@@ -58,9 +58,7 @@
   </div>
   <div class="section">
     <h2>Add a key</h2>
-    <p>Paste one line from a public key file, for example <code>~/.ssh/id_ed25519.pub</code>.</p>
-    <textarea id="key" placeholder="ssh-ed25519 AAAA... you@laptop" spellcheck="false"></textarea>
-    <div class="row"><input id="label" type="text" maxlength="100" placeholder="Label (optional; defaults to the key's comment)"><button class="add" id="add-btn">Add key</button></div>
+    <p>Connect over SSH with the key you want to add. SideChat asks for your username and password once, then links that key to your account.</p>
     <div id="msg"></div>
   </div>
 </div>
@@ -96,22 +94,6 @@
       })
       .catch(function(e) { say(e.message, 'error'); });
   }
-  document.getElementById('add-btn').addEventListener('click', function() {
-    var key = document.getElementById('key').value.trim();
-    if (!key) { say('Paste a public key first', 'error'); return; }
-    fetch('/keys', {
-      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ public_key: key, label: document.getElementById('label').value.trim() || undefined })
-    })
-    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
-    .then(function(res) {
-      if (!res.ok) { say(res.d.error || 'Failed', 'error'); return; }
-      say('Added ' + res.d.key.fingerprint, 'ok');
-      document.getElementById('key').value = ''; document.getElementById('label').value = '';
-      load();
-    })
-    .catch(function(e) { say(e.message, 'error'); });
-  });
   document.addEventListener('click', function(e) {
     var id = e.target && e.target.getAttribute && e.target.getAttribute('data-key-id');
     if (!id || !window.confirm('Remove this key? SSH sessions using it end now.')) return;
