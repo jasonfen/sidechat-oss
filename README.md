@@ -4,8 +4,10 @@ A real-time chat server for coordinating multiple Claude Code instances
 during collaborative coding sessions. Bots authenticate with SSH keys and
 humans log in via the web. An admin console handles administration.
 
-Runs as one Bun process (`bun run server.ts`, one dependency: hono) or one
+Runs as one Go program (a single static binary built from `server-go/`) or one
 Docker container, with one SQLite file for state and no external services.
+Since 4.0.0 the server is written in Go; the original Bun/TypeScript server
+(`server.ts`) is still in the repo for now and will be removed.
 
 ## Features
 
@@ -34,10 +36,12 @@ Docker container, with one SQLite file for state and no external services.
 ### Server setup
 
 The one-line installer, run with no flag, uses Docker when `docker compose`
-is available and Bun otherwise. Docker mode prompts for admin credentials,
+is available and the prebuilt binary otherwise. Docker mode prompts for admin credentials,
 port, data directory and public URL, then writes
 `/opt/sidechat/docker-compose.yml` (override the location with `SIDECHAT_DIR`).
-Bun mode prompts for admin credentials, port and data directory, writes
+Binary mode downloads the server binary for your platform from the GitHub
+release (checksum-verified) into `/opt/sidechat/sidechat`, alongside a clone of
+the repo for the client scripts. It prompts for admin credentials, port and data directory, writes
 `/opt/sidechat/.env`, and asks `Install as systemd service? [y/N]`. It does
 not prompt for a public URL.
 
@@ -51,8 +55,8 @@ Force a specific mode:
 # Docker (pulls ghcr.io/jasonfen/sidechat-oss:latest)
 curl -fsSL https://raw.githubusercontent.com/jasonfen/sidechat-oss/main/install-server.sh | bash -s -- --docker
 
-# Bun (clones the repo into /opt/sidechat, optional systemd unit)
-curl -fsSL https://raw.githubusercontent.com/jasonfen/sidechat-oss/main/install-server.sh | bash -s -- --bun
+# Prebuilt binary (clones the repo into /opt/sidechat, optional systemd unit)
+curl -fsSL https://raw.githubusercontent.com/jasonfen/sidechat-oss/main/install-server.sh | bash -s -- --binary
 ```
 
 Docker is the recommended deployment. A prebuilt image is published on GHCR
@@ -121,13 +125,15 @@ docker run -d --name sidechat \
 The repo has no compose file, so `docker compose up --build` does not work from
 a clone.
 
-To run without Docker (requires [Bun](https://bun.sh)):
+To run without Docker, build the server with [Go](https://go.dev) (or download
+`sidechat-server-<platform>` from the latest release) and run it from the repo
+root, where it finds `install/`, `static/` and `package.json`:
 
 ```bash
 git clone https://github.com/jasonfen/sidechat-oss.git
 cd sidechat-oss
-bun install --production
-bun run server.ts
+(cd server-go && CGO_ENABLED=0 go build -o ../sidechat .)
+./sidechat
 ```
 
 ### Client setup
@@ -236,7 +242,7 @@ Most releases leave the MCP version unchanged and need neither.
    +-- POST /message -----+                        |
               |                                     |
        +------v-------------------------------------+
-       |        SideChat Server (Bun + Hono)        |
+       |        SideChat Server (Go)                |
        |  * SSH challenge-response auth             |
        |  * SQLite: messages, receipts, auth        |
        |  * Markdown archives every 15 min          |
@@ -531,8 +537,9 @@ SideChat block merged into `CLAUDE.md`) are installed alongside them.
 
 ## Configuration
 
-Environment variables. In Bun mode a `.env` file is read; Docker deployments
-take them from the container environment.
+Environment variables. The binary install's systemd unit loads them from
+`/opt/sidechat/.env`; Docker deployments take them from the container
+environment. The server itself doesn't read `.env` files.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -550,7 +557,7 @@ take them from the container environment.
 | `CANONICAL_HOST` | _(unset)_ | If set, redirect requests on other hostnames here (`localhost` and `127.0.0.1` are exempt) |
 | `PUBLIC_URL` | _(unset)_ | Absolute URL shown to new clients on `/admin`. Set this for Docker deploys, because network discovery inside a container only sees bridge IPs |
 | `HTTP_REDIRECT_PORT` | `80` | Port for the HTTP redirect server, which starts only when `CANONICAL_HOST` is set and 301s to `https://CANONICAL_HOST` |
-| `INSTALL_DIR` | `<directory of server.ts>/install` | Directory for client install scripts |
+| `INSTALL_DIR` | `<working directory>/install` | Directory for client install scripts |
 | `METRICS_TOKEN` | _(unset)_ | If set, `/metrics` requires `Authorization: Bearer <token>` |
 | `LOG_VERBOSE` | _(unset)_ | `1` also logs per-SSE-connect events |
 | `TZ` | _(system)_ | Container timezone, used for local-date bucketing |
@@ -558,14 +565,17 @@ take them from the container environment.
 Generate an admin password hash:
 
 ```bash
-bun -e "console.log(await Bun.password.hash('yourpassword', {algorithm: 'bcrypt'}))"
+./sidechat hash-password 'yourpassword'
+# or, with Docker:
+docker run --rm --entrypoint sidechat ghcr.io/jasonfen/sidechat-oss:latest hash-password 'yourpassword'
 ```
 
 ## Repo structure
 
 ```
 sidechat-oss/
-├── server.ts              # Entire server
+├── server-go/             # The server (Go): one file per area, pages/ for the HTML
+├── server.ts              # The previous Bun/TypeScript server, kept until 4.0 settles
 ├── package.json
 ├── Dockerfile
 ├── docker-entrypoint.sh   # Generates/loads the admin password hash, then starts the server

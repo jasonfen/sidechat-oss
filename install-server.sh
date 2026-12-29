@@ -4,8 +4,9 @@ set -euo pipefail
 # SideChat Server Bootstrap
 # Usage: curl -fsSL https://raw.githubusercontent.com/jasonfen/sidechat-oss/main/install-server.sh | bash
 #   --docker      install via Docker Compose (pulls ghcr.io/jasonfen/sidechat-oss:latest)
-#   --bun         install via bun+systemd (clones repo, runs locally)
-#   (no flag)     auto: Docker if `docker compose` is present, else bun
+#   --binary      install the prebuilt Go server binary + optional systemd unit
+#                 (clones the repo for its client scripts; --bun is an old alias)
+#   (no flag)     auto: Docker if `docker compose` is present, else binary
 
 SIDECHAT_DIR="${SIDECHAT_DIR:-/opt/sidechat}"
 REPO_URL="https://github.com/jasonfen/sidechat-oss.git"
@@ -15,7 +16,7 @@ MODE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --docker) MODE="docker"; shift ;;
-    --bun)    MODE="bun";    shift ;;
+    --binary|--bun) MODE="binary"; shift ;;
     *)        echo "Unknown option: $1" >&2; exit 1 ;;
   esac
 done
@@ -29,16 +30,16 @@ echo ""
 has_docker_compose() { command -v docker &>/dev/null && docker compose version &>/dev/null; }
 
 # Pick mode if not forced: prefer Docker when present (closer to prod); offer
-# bun fallback interactively only when a terminal is attached and docker is
-# unavailable.
+# the binary install interactively only when a terminal is attached and docker
+# is unavailable.
 if [[ -z "$MODE" ]]; then
   if has_docker_compose; then
     MODE="docker"
-  elif command -v bun &>/dev/null || [[ -r /dev/tty ]]; then
-    MODE="bun"
+  elif [[ -r /dev/tty ]]; then
+    MODE="binary"
   else
-    echo "ERROR: neither 'docker compose' nor 'bun' available, and no tty to prompt." >&2
-    echo "  Install docker (recommended) or re-run with --bun on a machine with bun." >&2
+    echo "ERROR: 'docker compose' isn't available and there's no tty to prompt." >&2
+    echo "  Install docker (recommended) or re-run with --binary from a terminal." >&2
     exit 1
   fi
 fi
@@ -57,13 +58,8 @@ prompt_admin_creds() {
     if [[ "$pw" != "$confirm" ]]; then echo "  Passwords do not match" >&2; continue; fi
     break
   done
-  # Hash bcrypt — Docker mode hashes inside a throwaway container so the host
-  # doesn't need bun; bun mode uses the host's bun.
-  if [[ "$MODE" == "docker" ]]; then
-    ADMIN_HASH=$(docker run --rm --entrypoint bun "$IMAGE" -e "console.log(await Bun.password.hash('$pw', {algorithm: 'bcrypt'}))")
-  else
-    ADMIN_HASH=$(bun -e "console.log(await Bun.password.hash('$pw', {algorithm: 'bcrypt'}))")
-  fi
+  # Hash bcrypt inside a throwaway container, so the host needs nothing extra.
+  ADMIN_HASH=$(docker run --rm --entrypoint sidechat "$IMAGE" hash-password "$pw")
 }
 
 if [[ "$MODE" == "docker" ]]; then
@@ -140,76 +136,66 @@ YAML
   exit 0
 fi
 
-# --- Prerequisites (bun mode) ---
+# --- Prerequisites (binary mode) ---
 
-if ! command -v git &>/dev/null; then
-  echo "ERROR: git is required. Install it first:" >&2
-  echo "  apt install git  |  brew install git  |  dnf install git" >&2
-  exit 1
-fi
-
-# --- Install Bun if needed ---
-
-if ! command -v bun &>/dev/null; then
-  echo "[1/5] Installing Bun..."
-  curl -fsSL https://bun.sh/install | bash
-  # Source the new path
-  export BUN_INSTALL="${BUN_INSTALL:-$HOME/.bun}"
-  export PATH="$BUN_INSTALL/bin:$PATH"
-  if ! command -v bun &>/dev/null; then
-    echo "ERROR: Bun installation failed" >&2
+for tool in git curl; do
+  if ! command -v $tool &>/dev/null; then
+    echo "ERROR: $tool is required. Install it first (apt/brew/dnf install $tool)." >&2
     exit 1
   fi
-  echo "  Bun $(bun --version) installed"
-else
-  echo "[1/5] Bun $(bun --version) found"
-fi
+done
 
-# --- Clone or update repo ---
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64)               PLATFORM=linux-x64 ;;
+  Linux-aarch64|Linux-arm64)  PLATFORM=linux-arm64 ;;
+  Darwin-x86_64)              PLATFORM=darwin-x64 ;;
+  Darwin-arm64)               PLATFORM=darwin-arm64 ;;
+  *) echo "ERROR: no prebuilt server for $(uname -s)-$(uname -m); use --docker" >&2; exit 1 ;;
+esac
+echo "[1/5] Platform: $PLATFORM"
 
-if [[ -d "$SIDECHAT_DIR" && -f "$SIDECHAT_DIR/server.ts" ]]; then
-  if [[ -d "$SIDECHAT_DIR/.git" ]]; then
-    echo "[2/5] Updating existing git installation at $SIDECHAT_DIR..."
-    cd "$SIDECHAT_DIR"
-    git pull --ff-only
-  else
-    # Existing non-git install (e.g. Ansible-deployed) — replace with git clone
-    echo "[2/5] Found existing non-git installation at $SIDECHAT_DIR"
-    BACKUP="${SIDECHAT_DIR}.v1-backup.$(date +%Y%m%d%H%M%S)"
-    echo "  Backing up to $BACKUP"
-    # Preserve .env and data files
-    cp -a "$SIDECHAT_DIR" "$BACKUP"
-    # Save .env before replacing
-    ENV_BACKUP=""
-    if [[ -f "$SIDECHAT_DIR/.env" ]]; then
-      ENV_BACKUP=$(cat "$SIDECHAT_DIR/.env")
-    fi
-    rm -rf "$SIDECHAT_DIR"
-    git clone "$REPO_URL" "$SIDECHAT_DIR"
-    cd "$SIDECHAT_DIR"
-    # Restore .env if it existed
-    if [[ -n "$ENV_BACKUP" ]]; then
-      echo "$ENV_BACKUP" > "$SIDECHAT_DIR/.env"
-      chmod 600 "$SIDECHAT_DIR/.env"
-      echo "  Restored .env from previous install"
-    fi
-    echo "  Previous installation backed up and replaced with git clone"
-  fi
+# --- Clone or update repo (client scripts, static files, version) ---
+
+if [[ -d "$SIDECHAT_DIR/.git" ]]; then
+  echo "[2/5] Updating existing installation at $SIDECHAT_DIR..."
+  cd "$SIDECHAT_DIR"
+  git pull --ff-only
 else
   echo "[2/5] Cloning SideChat to $SIDECHAT_DIR..."
-  if [[ -d "$SIDECHAT_DIR" ]]; then
-    echo "  WARNING: $SIDECHAT_DIR exists but has no server.ts"
-    echo "  Backing up to ${SIDECHAT_DIR}.bak"
+  if [[ -e "$SIDECHAT_DIR" ]]; then
+    echo "  $SIDECHAT_DIR exists but isn't a git checkout; moving it to ${SIDECHAT_DIR}.bak"
     mv "$SIDECHAT_DIR" "${SIDECHAT_DIR}.bak"
   fi
   git clone "$REPO_URL" "$SIDECHAT_DIR"
   cd "$SIDECHAT_DIR"
+  [[ -f "${SIDECHAT_DIR}.bak/.env" ]] && cp -p "${SIDECHAT_DIR}.bak/.env" .env && echo "  Kept .env from the previous install"
 fi
 
-# --- Install dependencies ---
+# --- Server binary ---
 
-echo "[3/5] Installing dependencies..."
-bun install --silent
+VERSION=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' package.json | head -1)
+ASSET="sidechat-server-$PLATFORM"
+echo "[3/5] Downloading the SideChat $VERSION server for $PLATFORM..."
+TMPD=$(mktemp -d)
+fetched=""
+for base in "https://github.com/jasonfen/sidechat-oss/releases/download/v$VERSION" \
+            "https://github.com/jasonfen/sidechat-oss/releases/latest/download"; do
+  if curl -fsSL -o "$TMPD/$ASSET" "$base/$ASSET" && curl -fsSL -o "$TMPD/SHA256SUMS" "$base/SHA256SUMS"; then
+    fetched="$base"; break
+  fi
+done
+if [[ -n "$fetched" ]]; then
+  (cd "$TMPD" && grep " $ASSET\$" SHA256SUMS | sha256sum -c - >/dev/null) || { echo "ERROR: checksum mismatch for $ASSET" >&2; exit 1; }
+  install -m 755 "$TMPD/$ASSET" "$SIDECHAT_DIR/sidechat"
+elif command -v go &>/dev/null; then
+  echo "  No prebuilt binary found; building from source with $(go version | cut -d' ' -f3)"
+  (cd server-go && CGO_ENABLED=0 go build -o "$SIDECHAT_DIR/sidechat" .)
+else
+  echo "ERROR: couldn't download $ASSET, and Go isn't installed to build it." >&2
+  exit 1
+fi
+rm -rf "$TMPD"
+echo "  Installed $SIDECHAT_DIR/sidechat"
 
 # --- Admin credentials ---
 
@@ -254,7 +240,7 @@ if [[ ! -f "$ENV_FILE" || ! -s "$ENV_FILE" ]]; then
     break
   done
 
-  ADMIN_HASH=$(bun -e "console.log(await Bun.password.hash('$ADMIN_PASS', {algorithm: 'bcrypt'}))")
+  ADMIN_HASH=$("$SIDECHAT_DIR/sidechat" hash-password "$ADMIN_PASS")
 
   DEFAULT_PORT="${_V1_PORT:-3000}"
   read -rp "  Server port [$DEFAULT_PORT]: " PORT < /dev/tty
@@ -276,6 +262,7 @@ SESSION_TTL_HOURS=24
 NONCE_TTL_SECONDS=60
 ADMIN_SESSION_TTL_HOURS=8
 ARCHIVE_DIR=${DATA_DIR}/archives
+FILES_DIR=${DATA_DIR}/files
 EOF
 
   chmod 600 "$ENV_FILE"
@@ -294,7 +281,6 @@ if command -v systemctl &>/dev/null; then
 fi
 
 if [[ "$INSTALL_SYSTEMD" =~ ^[Yy]$ ]]; then
-  BUN_PATH=$(which bun)
   cat > /tmp/sidechat.service <<EOF
 [Unit]
 Description=SideChat
@@ -303,7 +289,7 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=$SIDECHAT_DIR
-ExecStart=$BUN_PATH run server.ts
+ExecStart=$SIDECHAT_DIR/sidechat
 Restart=always
 RestartSec=5
 EnvironmentFile=$SIDECHAT_DIR/.env
@@ -338,7 +324,7 @@ echo "  ╔═══════════════════════
 echo "  ║   SideChat is ready                              ║"
 echo "  ╚══════════════════════════════════════════════════╝"
 echo ""
-echo "  Start:          cd $SIDECHAT_DIR && bun run server.ts"
+echo "  Start:          cd $SIDECHAT_DIR && set -a && . ./.env && set +a && ./sidechat"
 echo "  Admin console:  http://localhost:$DISPLAY_PORT/admin"
 echo "  Observer login:  http://localhost:$DISPLAY_PORT/watch/login"
 echo "  Health check:   http://localhost:$DISPLAY_PORT/health"

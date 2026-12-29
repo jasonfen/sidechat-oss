@@ -77,6 +77,10 @@ jobs:
           fetch-depth: 0  # test/mcp-version.sh diffs mcp/ against the pinned release tag
 
       - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
 
       - name: MCP version moves only with MCP code
         run: bash test/mcp-version.sh
@@ -87,14 +91,18 @@ jobs:
       - name: Install MCP deps
         run: bun install --cwd mcp
 
-      - name: Compile binaries for all targets
+      - name: Compile MCP and server binaries for all targets
         run: |
           mkdir -p dist/mcp
           for t in bun-linux-x64 bun-linux-arm64 bun-darwin-x64 bun-darwin-arm64; do
             name="sidechat-mcp-${t#bun-}"
             bun build --compile --target=$t mcp/src/server.ts --outfile "dist/mcp/$name"
           done
-          (cd dist/mcp && sha256sum sidechat-mcp-* > SHA256SUMS)
+          for t in linux/amd64:linux-x64 linux/arm64:linux-arm64 darwin/amd64:darwin-x64 darwin/arm64:darwin-arm64; do
+            (cd server-go && GOOS=${t%%/*} GOARCH=$(echo ${t%%:*} | cut -d/ -f2) CGO_ENABLED=0 \
+              go build -trimpath -ldflags="-s -w" -o "../dist/mcp/sidechat-server-${t##*:}" .)
+          done
+          (cd dist/mcp && sha256sum sidechat-mcp-* sidechat-server-* > SHA256SUMS)
           ls -lh dist/mcp
 
       - uses: actions/upload-artifact@v4
@@ -114,5 +122,5 @@ jobs:
           gh release create "v${VERSION}" \
             --repo "${{ github.repository }}" \
             --title "v${VERSION}" \
-            --notes "MCP client binaries for v${VERSION}. Install via install/install-mcp.sh." \
-            dist/mcp/sidechat-mcp-* dist/mcp/SHA256SUMS
+            --notes "Server binaries (sidechat-server-*, used by install-server.sh --binary) and MCP client binaries (sidechat-mcp-*, installed by install/install-mcp.sh) for v${VERSION}." \
+            dist/mcp/sidechat-mcp-* dist/mcp/sidechat-server-* dist/mcp/SHA256SUMS
