@@ -23,7 +23,7 @@ let proc: ReturnType<typeof Bun.spawn>;
 let log = "";
 
 async function boot() {
-  proc = Bun.spawn(["bun", "server.ts"], { cwd: join(import.meta.dir, ".."), env, stdout: "pipe", stderr: "pipe" });
+  proc = Bun.spawn((process.env.SIDECHAT_SERVER_CMD || `${process.execPath} server.ts`).split(" "), { cwd: join(import.meta.dir, ".."), env, stdout: "pipe", stderr: "pipe" });
   (async () => { for await (const ch of proc.stdout as any) log += new TextDecoder().decode(ch); })();
   (async () => { for await (const ch of proc.stderr as any) log += new TextDecoder().decode(ch); })();
   for (let i = 0; i < 100; i++) {
