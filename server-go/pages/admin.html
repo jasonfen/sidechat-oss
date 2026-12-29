@@ -217,16 +217,22 @@
     return '<button class="btn" title="Click to turn ' + (on ? 'off' : 'on') + '" data-admin-action="' + action + '" ' + idAttr + '>' + (on ? 'on' : 'off') + '</button>';
   }
 
+  var lastObservers = [];
   function renderObservers(observers) {
+    lastObservers = observers;
+    // The 10 s refresh redraws this table: keep what's typed in the key forms.
+    var keep = {}, focused = document.activeElement && document.activeElement.id;
+    document.querySelectorAll('#obs-body input[id^="key-"]').forEach(function(i) { keep[i.id] = i.value; });
     document.getElementById('obs-count').textContent = '(' + observers.length + ')';
     if (!observers.length) { document.getElementById('obs-body').innerHTML = '<div class="empty">No users</div>'; return; }
-    var html = '<table><tr><th>Username</th><th>Role</th><th>Status</th><th>Can Post</th><th>Last Seen</th><th>Last IP</th><th title="A reply to their message counts as a mention of them">Reply = mention</th><th>Actions</th></tr>';
+    var html = '<table><tr><th>Username</th><th>Role</th><th>Status</th><th>Can Post</th><th>Last Seen</th><th>Last IP</th><th title="A reply to their message counts as a mention of them">Reply = mention</th><th title="Public keys for the SSH screen">SSH keys</th><th>Actions</th></tr>';
     observers.forEach(function(o) {
       var statusBadge = '<span class="badge ' + o.status + '">' + o.status + '</span>';
       var role = o.role || 'observer';
       var roleBadge = '<span class="badge ' + (role === 'admin' ? 'role-admin' : 'role-observer') + '">' + (role === 'observer' ? 'user' : role) + '</span>';
       html += '<tr><td>' + esc(o.username) + '</td><td>' + roleBadge + '</td><td>' + statusBadge + '</td><td>' + (o.can_post ? 'yes' : 'no') + '</td><td>' + relTime(o.last_seen) + '</td><td>' + esc(o.last_ip || '') + '</td>';
       html += '<td>' + replyMentionBtn(o.auto_mention_replies_to_me, 'observer-reply-mention', 'data-observer-id="' + esc(String(o.id)) + '"') + '</td>';
+      html += '<td><button class="btn" data-keys-toggle="' + esc(String(o.id)) + '" title="View, add or remove this user\'s SSH keys">' + (keyCounts[o.id] || 0) + (keysOpen[o.id] ? ' ▴' : ' ▾') + '</button></td>';
       if (o.status === 'active') {
         var actions = '';
         if (role === 'admin') {
@@ -240,9 +246,77 @@
         html += '<td></td>';
       }
       html += '</tr>';
+      if (keysOpen[o.id]) html += '<tr><td colspan="9" id="keys-panel-' + esc(String(o.id)) + '">' + keysPanelHtml(o.id) + '</td></tr>';
     });
     html += '</table>';
     document.getElementById('obs-body').innerHTML = html;
+    Object.keys(keep).forEach(function(id) { var i = document.getElementById(id); if (i) i.value = keep[id]; });
+    if (focused && keep.hasOwnProperty(focused)) { var f = document.getElementById(focused); if (f) f.focus(); }
+  }
+
+  // --- SSH keys per user (4.1.0) ---
+  var keyCounts = {};
+  var keysOpen = {};  // observer id -> keys array (or [] while loading)
+  function keysPanelHtml(id) {
+    return '<div id="keys-list-' + esc(String(id)) + '">' + keysListHtml(id) + '</div>' +
+      '<div class="create-form" style="margin-top:8px;margin-bottom:0;"><div class="field" style="flex:1"><label>Public key</label><input id="key-line-' + esc(String(id)) + '" type="text" placeholder="ssh-ed25519 AAAA... comment" style="width:100%" /></div>' +
+      '<div class="field"><label>Label</label><input id="key-label-' + esc(String(id)) + '" type="text" /></div>' +
+      '<button class="btn-create" data-key-add="' + esc(String(id)) + '">Add Key</button></div>';
+  }
+  function keysListHtml(id) {
+    var keys = keysOpen[id] || [];
+    var html = keys.length ? '<table><tr><th>Label</th><th>Type</th><th>Fingerprint</th><th>Added</th><th>Last used</th><th></th></tr>' : '<div class="empty">No SSH keys</div>';
+    keys.forEach(function(k) {
+      html += '<tr><td>' + esc(k.label || '') + '</td><td>' + esc(k.type) + '</td><td class="fp">' + esc(k.fingerprint) + '</td><td>' + relTime(k.added_at) + ' <span class="dim">by ' + esc(k.added_by) + '</span></td><td>' + relTime(k.last_used_at) + '</td>' +
+        '<td><button class="btn btn-revoke" data-key-remove="' + esc(String(k.id)) + '" data-observer-id="' + esc(String(id)) + '">Remove</button></td></tr>';
+    });
+    if (keys.length) html += '</table>';
+    return html;
+  }
+  function loadKeys(id) {
+    roomApi('GET', '/admin/observers/' + encodeURIComponent(id) + '/keys')
+      .then(function(d) {
+        if (!keysOpen[id]) return;
+        keysOpen[id] = d.keys;
+        keyCounts[id] = d.keys.length;
+        var list = document.getElementById('keys-list-' + id);
+        if (list) list.innerHTML = keysListHtml(id);
+        var btn = document.querySelector('[data-keys-toggle="' + id + '"]');
+        if (btn) btn.textContent = d.keys.length + ' ▴';
+      })
+      .catch(function(e) { toast(e.message, 'error'); });
+  }
+  function keysClick(t) {
+    var id = t.getAttribute('data-keys-toggle');
+    if (id) {
+      if (keysOpen[id]) { delete keysOpen[id]; } else { keysOpen[id] = []; loadKeys(id); }
+      renderObservers(lastObservers);
+      return true;
+    }
+    id = t.getAttribute('data-key-add');
+    if (id) {
+      var line = document.getElementById('key-line-' + id).value.trim();
+      if (!line) { toast('Paste a public key', 'error'); return true; }
+      roomApi('POST', '/admin/observers/' + encodeURIComponent(id) + '/keys', { public_key: line, label: document.getElementById('key-label-' + id).value.trim() || undefined })
+        .then(function(d) {
+          toast('Added ' + d.key.fingerprint);
+          document.getElementById('key-line-' + id).value = '';
+          document.getElementById('key-label-' + id).value = '';
+          loadKeys(id);
+        })
+        .catch(function(e) { toast(e.message, 'error'); });
+      return true;
+    }
+    var kid = t.getAttribute('data-key-remove');
+    if (kid) {
+      id = t.getAttribute('data-observer-id');
+      if (!window.confirm('Remove this key? SSH sessions using it end now.')) return true;
+      roomApi('DELETE', '/admin/observers/' + encodeURIComponent(id) + '/keys/' + encodeURIComponent(kid))
+        .then(function() { toast('Key removed'); loadKeys(id); })
+        .catch(function(e) { toast(e.message, 'error'); });
+      return true;
+    }
+    return false;
   }
 
   function copyCmd(btn) {
@@ -295,6 +369,17 @@
         renderPending(data.clients.pending);
         renderActive(data.clients.active);
         renderObservers(data.observers);
+        fetch('/admin/observers/key-counts', { credentials: 'same-origin' })
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(d) {
+            if (!d) return;
+            keyCounts = d.counts;
+            document.querySelectorAll('[data-keys-toggle]').forEach(function(b) {
+              var id = b.getAttribute('data-keys-toggle');
+              b.textContent = (keyCounts[id] || 0) + (keysOpen[id] ? ' ▴' : ' ▾');
+            });
+          });
+        Object.keys(keysOpen).forEach(loadKeys);
         principals = data.clients.active.map(function(c) { return c.name; })
           .concat(data.observers.filter(function(o) { return o.status === 'active'; }).map(function(o) { return o.username; }));
         loadRooms();
@@ -410,6 +495,7 @@
   document.addEventListener('click', function(e) {
     var t = e.target;
     if (!t || t.nodeName !== 'BUTTON') return;
+    if (keysClick(t)) return;
     var action = t.getAttribute('data-admin-action');
     if (action) {
       var fp = t.getAttribute('data-fingerprint');

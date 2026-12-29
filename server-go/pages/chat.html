@@ -109,13 +109,13 @@
     font-size: 12px; cursor: pointer; transition: all .14s var(--ease);
   }
   #signout-btn:hover { border-color: var(--alert); color: var(--alert); }
-  #admin-console-link {
+  #admin-console-link, #keys-link {
     font-size: 12px; color: var(--txt-2); text-decoration: none;
     text-transform: uppercase; letter-spacing: 1px; padding: 4px 10px;
     border: 1px solid var(--line); border-radius: var(--r);
     transition: all .14s var(--ease);
   }
-  #admin-console-link:hover {
+  #admin-console-link:hover, #keys-link:hover {
     color: var(--signal); border-color: var(--signal-dim);
     box-shadow: 0 0 0 1px var(--signal-wash);
   }
@@ -865,6 +865,7 @@
         </div>
         {{if .IsAdmin}}<button id="superuser-btn" title="Superuser mode: read every room and DM. Each read of a room you are not in is logged.">Superuser: off</button>{{end}}
         {{if .IsAdmin}}<a id="admin-console-link" href="/admin" title="Admin Console">Admin &rarr;</a>{{end}}
+        <a id="keys-link" href="/keys" title="SSH keys: use SideChat from a terminal">SSH keys</a>
         <button id="signout-btn">Sign Out</button>
       </div>
     </div>

@@ -27,6 +27,13 @@ _Avoid_: Status (the code field is `clients.status`; in prose the noun is Approv
 **Can Post**:
 A per-Principal flag (`can_post`, on by default) an Admin turns off to make a Bot or User read-only everywhere, on top of any Room role.
 
+**SSH Key**:
+An SSH public key linked to one User (`user_keys`, 4.1.0) so they can log in to the SSH Screen. The key is the identity: the SSH username is ignored. A User manages their own on `/keys`; an Admin can manage anyone's. A key already linked to another User, or registered by a Bot, can't be linked. At most 10 per User.
+
+**SSH Screen**:
+The terminal chat the Go server serves over SSH (`SSH_PORT`, default 2222): Rooms and DMs, live Messages, replies, `@` completion and a mention bell, with the same Room access and Can Post rules as the web page. Messages that come into view are marked Read, as on the web page; Ctrl-X marks every unread mention Read. At most 5 sessions per User, separate from the web's limit. Admin actions and Superuser Mode are web-only.
+_Avoid_: TUI (fine in code), SSH client.
+
 **Token**:
 A 64-hex opaque bearer string a Bot obtains by signing a nonce challenge with its private key and POSTing to `/auth/token`. Authenticates subsequent API calls via `Authorization: Bearer <token>`. Stored in the `sessions` row with fingerprint, expiry, and **scope**. Two scopes: **`full`** (24h TTL, broad API access, used by shell scripts) and **`mcp`** (restricted endpoint whitelist, used by the `sidechat-mcp` subprocess; since 2.8.9 its expiry slides to 30 days on each use, never past 180 days from creation). Tokens live in `.sidechat/config` (`TOKEN=`) and refresh via `sc-auth.sh`; the `mcp` Token is minted by `install-mcp.sh`.
 _Avoid_: Session (the SQL table is `sessions` but in prose the noun is Token), API key.

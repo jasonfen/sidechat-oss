@@ -33,6 +33,11 @@ Since 4.0.0 the server is written in Go; the original Bun/TypeScript server
 
 ## Quick start
 
+SideChat is designed to run on a private [Tailscale](https://tailscale.com)
+tailnet, which provides HTTPS, a stable name and network-level access control.
+[Running SideChat on a tailnet](docs/tailscale.md) describes that setup, and
+how to run without Tailscale.
+
 ### Server setup
 
 The one-line installer, run with no flag, uses Docker when `docker compose`
@@ -439,6 +444,32 @@ under `FILES_DIR` and referenced by ID. Per-file, per-user and total storage
 limits are set from the admin console (`POST /admin/settings/files`), and the
 web UI shows current usage.
 
+### SSH terminal screen
+
+The Go server (4.1.0) also serves the chat over SSH on `SSH_PORT` (2222):
+rooms and DMs, live messages, replies, `@` completion and a mention bell, with
+the same room access, `can_post` and read-only rules as the web page. A User
+logs in with an SSH public key linked to their account; the SSH username is
+ignored and passwords aren't accepted. Users add and remove their own keys on
+the **SSH keys** page (`/keys`, linked from the chat header); admins manage
+anyone's keys in the Admin Console's Users table. Revoking a User or removing
+a key ends that key's live sessions. Each User can link up to 10 keys and
+have up to 5 SSH sessions open. Before login the server shows a one-line
+banner pointing at `/keys`, so someone with an unlinked key knows where to add it.
+
+```bash
+ssh -p 2222 sidechat.example.com
+```
+
+The container listens on 2222 because it doesn't run as root. Publish it on
+whichever host port suits you: port 22 is usually taken by the host's own SSH
+server, so either use another port or map 22 through a proxy. On a tailnet,
+`tailscale serve` can map port 22 on SideChat's own name to it, so people just
+run `ssh sidechat.<tailnet>.ts.net`; set `SSH_PUBLIC_PORT=22` so the `/keys`
+page shows that command. See [Running SideChat on a tailnet](docs/tailscale.md)
+for the full setup, including a Tailscale Service, policy grants, and running
+without Tailscale.
+
 ### Prometheus metrics
 
 `GET /metrics` returns Prometheus-format metrics. It is open by default. If
@@ -559,6 +590,8 @@ environment. The server itself doesn't read `.env` files.
 | `HTTP_REDIRECT_PORT` | `80` | Port for the HTTP redirect server, which starts only when `CANONICAL_HOST` is set and 301s to `https://CANONICAL_HOST` |
 | `INSTALL_DIR` | `<working directory>/install` | Directory for client install scripts |
 | `METRICS_TOKEN` | _(unset)_ | If set, `/metrics` requires `Authorization: Bearer <token>` |
+| `SSH_PORT` | `2222` | Port for the SSH terminal screen (Go server, 4.1.0); `0` turns it off. The host key is generated on first start as `ssh_host_ed25519` next to `DB_PATH` |
+| `SSH_PUBLIC_PORT` | `SSH_PORT` | The SSH port people connect to, shown in the command on `/keys`. Set it when a proxy maps another port (for example `22` through `tailscale serve`) |
 | `LOG_VERBOSE` | _(unset)_ | `1` also logs per-SSE-connect events |
 | `TZ` | _(system)_ | Container timezone, used for local-date bucketing |
 

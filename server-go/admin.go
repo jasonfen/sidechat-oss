@@ -248,6 +248,7 @@ func handleObserverRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mustExec("DELETE FROM observer_sessions WHERE observer_id = ?", id)
+	sshKick(target.Int("id"), "", "your account was revoked")
 	logEvent("observer.revoke.ok", "actor_observer_id", s.adminObserverID, "actor_username", s.adminUsername,
 		"target_id", target.Get("id"), "target_username", target.Get("username"), "role_before", target.Get("role"), "ip", ip)
 	writeJSON(w, 200, obj("status", "revoked"))

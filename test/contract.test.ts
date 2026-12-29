@@ -32,6 +32,7 @@ async function startServer(name: string, extra: Record<string, string> = {}): Pr
     ...process.env,
     DB_PATH: join(d, "sidechat.db"), FILES_DIR: join(d, "files"), ARCHIVE_DIR: join(d, "archives"),
     PORT: String(port), ADMIN_USER: "boss",
+    SSH_PORT: String(20000 + Math.floor(Math.random() * 20000)), // the Go server's SSH screen (4.1.0)
     ADMIN_PASSWORD_HASH: await Bun.password.hash(ADMIN_PW, { algorithm: "bcrypt", cost: 4 }),
     CANONICAL_HOST: "", PUBLIC_URL: "http://sidechat.test", METRICS_TOKEN: "", LOG_VERBOSE: "",
     NONCE_TTL_SECONDS: String(NONCE_TTL),

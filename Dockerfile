@@ -44,7 +44,7 @@ ENV PORT=3000 \
     FILES_DIR=/var/sidechat/files \
     ADMIN_USER=admin
 
-EXPOSE 3000
+EXPOSE 3000 2222
 VOLUME ["/var/sidechat"]
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \

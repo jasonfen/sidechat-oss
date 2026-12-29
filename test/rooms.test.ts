@@ -16,6 +16,7 @@ const env = {
   FILES_DIR: join(dir, "files"),
   ARCHIVE_DIR: join(dir, "archives"),
   PORT: String(PORT),
+  SSH_PORT: String(20000 + Math.floor(Math.random() * 20000)), // the Go server's SSH screen (4.1.0)
   ADMIN_USER: "boss",
   CANONICAL_HOST: "",
 };

@@ -16,6 +16,7 @@ import (
 type sseClient struct {
 	username      string
 	observerToken string // "" for bots
+	observerID    int64  // SSH screen (4.1.0): the User, re-read per event; 0 for /events
 
 	mu    sync.Mutex
 	queue []sseEvent    // unbounded, like Bun's stream buffer
@@ -56,11 +57,17 @@ const MAX_SSE_CONNECTIONS_PER_SENDER = 5
 var logVerbose = os.Getenv("LOG_VERBOSE") == "1"
 
 // sseClientCount is the number of open /events streams (sseClients.size),
-// for /health and /metrics.
+// for /health and /metrics. SSH screens share the hub but aren't counted.
 func sseClientCount() int {
 	sseMu.Lock()
 	defer sseMu.Unlock()
-	return len(sseClients)
+	n := 0
+	for sc := range sseClients {
+		if sc.observerID == 0 {
+			n++
+		}
+	}
+	return n
 }
 
 // sseConnections is how many /events streams this bot or user has open
@@ -83,6 +90,9 @@ func sseSnapshot() []*sseClient {
 }
 
 func ssePrincipal(sc *sseClient) Principal {
+	if sc.observerID != 0 {
+		return sshPrincipal(sc.observerID)
+	}
 	if sc.observerToken == "" {
 		return Principal{Username: sc.username}
 	}

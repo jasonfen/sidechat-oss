@@ -184,14 +184,21 @@ func handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	if body == nil {
 		panic("null is not an object (evaluating 'body.content')")
 	}
+	status, resp := postMessage(principalOf(r), st(r).sender, body)
+	writeJSON(w, status, resp)
+}
+
+// postMessage is POST /message after authentication: the SSH screen posts
+// through it too. sender must already be allowed to post (can_post); room
+// access is checked here. Returns the status and JSON body to answer with.
+func postMessage(principal Principal, sender string, body any) (int, Row) {
+	fail := func(status int, msg string) (int, Row) { return status, obj("error", msg) }
 	content, _ := jsGet(body, "content").(string)
 	if content == "" {
-		errJSON(w, 400, "Missing content")
-		return
+		return fail(400, "Missing content")
 	}
 	if jsLength(content) > 4096 {
-		errJSON(w, 400, "Message too long (max 4096 chars)")
-		return
+		return fail(400, "Message too long (max 4096 chars)")
 	}
 
 	postMu.Lock()
@@ -199,56 +206,46 @@ func handlePostMessage(w http.ResponseWriter, r *http.Request) {
 
 	// 2.9.0: a message goes to body.room (general if absent; "@user" opens a
 	// DM), and a reply always goes to its parent's room.
-	principal := principalOf(r)
 	bodyRoom := jsGet(body, "room")
 	var replyToId any // nil, or the parent's id as int64
 	var room Row
 	if rt := jsGet(body, "reply_to_id"); !nullish(rt) {
 		if !isInteger(rt) || rt.(float64) <= 0 {
-			errJSON(w, 400, "reply_to_id must be a positive integer")
-			return
+			return fail(400, "reply_to_id must be a positive integer")
 		}
 		parentRoomId := roomIdOfMessage(sqlArg(rt))
 		if parentRoomId == nil || roomAccess(principal, getRoom(parentRoomId)) == "none" {
-			errJSON(w, 404, fmt.Sprintf("reply_to_id %s not found", jsNumString(rt.(float64))))
-			return
+			return fail(404, fmt.Sprintf("reply_to_id %s not found", jsNumString(rt.(float64))))
 		}
 		room = getRoom(parentRoomId)
 		if !nullish(bodyRoom) && bodyRoom != "" {
 			if res, _, _ := resolveRoomRef(principal, bodyRoom, false); res == nil || res.Int("id") != room.Int("id") {
-				errJSON(w, 400, fmt.Sprintf("A reply goes in its parent's room (%s)", room.Str("slug")))
-				return
+				return fail(400, fmt.Sprintf("A reply goes in its parent's room (%s)", room.Str("slug")))
 			}
 		}
 		replyToId = sqlArg(rt)
 	} else {
 		res, status, msg := resolveRoomRef(principal, bodyRoom, true)
 		if res == nil {
-			errJSON(w, status, msg)
-			return
+			return fail(status, msg)
 		}
 		room = res
 	}
 	roomID, slug := room.Get("id"), room.Str("slug")
 	switch roomAccess(principal, room) {
 	case "none":
-		errJSON(w, 404, "Room not found")
-		return
+		return fail(404, "Room not found")
 	case "read":
 		if truthy(room.Get("archived_at")) {
-			errJSON(w, 403, "Room "+slug+" is archived")
-		} else {
-			errJSON(w, 403, "Read-only access to "+slug)
+			return fail(403, "Room "+slug+" is archived")
 		}
-		return
+		return fail(403, "Read-only access to "+slug)
 	}
 
-	sender := st(r).sender
 	dedupKey := fmt.Sprintf("%s:%v:%s", sender, roomID, content)
 	now := time.Now()
 	if last, ok := recentMessages[dedupKey]; ok && now.Sub(last) < DEDUP_WINDOW {
-		writeJSON(w, 429, obj("error", "Duplicate message", "deduplicated", true))
-		return
+		return 429, obj("error", "Duplicate message", "deduplicated", true)
 	}
 	recentMessages[dedupKey] = now
 	if len(recentMessages) > 500 {
@@ -269,8 +266,7 @@ func handlePostMessage(w http.ResponseWriter, r *http.Request) {
 			}
 			f := mustRow("SELECT id, filename, size, mime_type, uploader FROM files WHERE id = ? AND uploader = ? AND message_id IS NULL", sqlArg(fid), sender)
 			if f == nil {
-				errJSON(w, 400, "Invalid file_id: "+jsTemplateString(fid))
-				return
+				return fail(400, "Invalid file_id: "+jsTemplateString(fid))
 			}
 			files = append(files, obj("id", f.Get("id"), "filename", f.Get("filename"), "size", f.Get("size"), "mime_type", f.Get("mime_type")))
 		}
@@ -331,7 +327,7 @@ func handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	hooked.Set("room_id", roomID)
 	deliverWebhooks(hooked)
 
-	writeJSON(w, 201, obj("id", id, "timestamp", ts, "room", slug, "server_now", serverNow()))
+	return 201, obj("id", id, "timestamp", ts, "room", slug, "server_now", serverNow())
 }
 
 // jsTemplateString is `${v}` for a decoded JSON value.
@@ -381,20 +377,27 @@ func markReceipt(kind string, event func(id any, name string) Row, after func(id
 			errJSON(w, 404, "Message not found")
 			return
 		}
-		name := st(r).sender
 		at := serverNow()
-		if changes, _ := mustExec("INSERT OR IGNORE INTO message_receipts (message_id, username, kind, created_at) VALUES (?, ?, ?, ?)", id, name, kind, at); changes > 0 {
-			broadcastEvent(kind, event(id, name), roomId)
-			if after != nil {
-				after(id, name)
-			}
-		}
+		addReceipt(kind, id, st(r).sender, at, roomId, event, after)
 		writeJSON(w, 200, obj("status", "ok", "at", at, "server_now", at))
 	}
 }
 
+// addReceipt records name's receipt of kind on message id (in roomId) and
+// broadcasts it if it's new. The SSH screen marks mentions read with it.
+func addReceipt(kind string, id any, name, at string, roomId any, event func(id any, name string) Row, after func(id any, name string)) {
+	if changes, _ := mustExec("INSERT OR IGNORE INTO message_receipts (message_id, username, kind, created_at) VALUES (?, ?, ?, ?)", id, name, kind, at); changes > 0 {
+		broadcastEvent(kind, event(id, name), roomId)
+		if after != nil {
+			after(id, name)
+		}
+	}
+}
+
+func readEvent(id any, n string) Row { return obj("id", id, "reader", n) }
+
 // POST /messages/:id/read — the bot is done responding.
-var handleMarkRead = markReceipt("read", func(id any, n string) Row { return obj("id", id, "reader", n) }, nil)
+var handleMarkRead = markReceipt("read", readEvent, nil)
 
 // POST /messages/:id/engaged — the bot has fetched the mention to act on it.
 var handleMarkEngaged = markReceipt("engaged", func(id any, n string) Row { return obj("id", id, "engager", n) },

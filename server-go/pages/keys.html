@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SideChat — SSH keys</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><g fill='rgb(255,176,0)'><ellipse cx='50' cy='15' rx='13' ry='20'/><ellipse cx='84' cy='40' rx='13' ry='20' transform='rotate(72 84 40)'/><ellipse cx='71' cy='82' rx='13' ry='20' transform='rotate(144 71 82)'/><ellipse cx='29' cy='82' rx='13' ry='20' transform='rotate(216 29 82)'/><ellipse cx='16' cy='40' rx='13' ry='20' transform='rotate(288 16 40)'/></g><circle cx='50' cy='50' r='26' fill='rgb(20,18,11)'/><path d='M34 45 h32 a3 3 0 0 1 3 3 v10 a3 3 0 0 1 -3 3 h-20 l-7 6 v-6 h-5 a3 3 0 0 1 -3 -3 v-10 a3 3 0 0 1 3 -3 z' fill='white'/></svg>">
+<style>
+  :root {
+    --ink:#0a0b0d; --ink-2:#131620; --line:#20242e; --line-2:#2c313d;
+    --txt:#d8dae1; --txt-2:#969caa; --txt-3:#5b616e;
+    --signal:#ffb000; --signal-2:#ffc63f; --signal-dim:#6f5413; --signal-wash:rgba(255,176,0,.10);
+    --alert:#ff5d4d; --ok:#3fb950; --r:6px;
+    --mono:ui-monospace,'SF Mono','Cascadia Code','JetBrains Mono','Fira Code',Consolas,monospace;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--ink); color: var(--txt); font-family: var(--mono); font-size: 14px; }
+  #header { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: center; }
+  #header h1 { font-size: 15px; font-weight: 600; letter-spacing: .5px; }
+  #header h1 span { color: var(--signal); }
+  #header a { color: var(--txt-2); text-decoration: none; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--r); }
+  #header a:hover { color: var(--signal); border-color: var(--signal-dim); }
+  .container { max-width: 860px; margin: 0 auto; padding: 24px 16px; }
+  h2 { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .5px; margin-bottom: 12px; }
+  p { color: var(--txt-2); line-height: 1.6; margin-bottom: 12px; }
+  code { color: var(--signal-2); }
+  .section { margin-bottom: 32px; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); color: var(--txt-3); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; }
+  td { padding: 8px 10px; border-bottom: 1px solid var(--ink-2); font-size: 13px; vertical-align: middle; word-break: break-all; }
+  .fp { color: var(--txt-2); font-size: 12px; }
+  .empty { color: var(--txt-3); font-style: italic; padding: 12px 10px; }
+  textarea, input { width: 100%; padding: 8px 10px; background: #010409; border: 1px solid var(--line-2); border-radius: var(--r); color: var(--txt); font-family: inherit; font-size: 13px; outline: none; }
+  textarea { height: 90px; resize: vertical; margin-bottom: 8px; }
+  textarea:focus, input:focus { border-color: var(--signal-dim); }
+  .row { display: flex; gap: 8px; }
+  .row input { flex: 1; }
+  button { padding: 6px 14px; border-radius: var(--r); font-family: inherit; font-size: 12px; cursor: pointer; background: none; border: 1px solid var(--line-2); color: var(--txt); }
+  button.add { background: var(--signal); border-color: var(--signal); color: #14120b; font-weight: 600; }
+  button.remove { border-color: #da3633; color: var(--alert); }
+  #msg { margin-top: 8px; font-size: 13px; min-height: 18px; }
+  #msg.error { color: var(--alert); } #msg.ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<div id="header">
+  <h1><span>SideChat</span> · SSH keys <span id="who" style="color:var(--txt-3);font-weight:400"></span></h1>
+  <a href="/">Chat</a>
+</div>
+<div class="container">
+  <div class="section">
+    <p>Link an SSH public key to your account to use SideChat from a terminal. Your key is your login: the username you type is ignored.</p>
+    <p id="ssh-cmd"></p>
+  </div>
+  <div class="section">
+    <h2>Your keys</h2>
+    <div id="keys"><div class="empty">Loading...</div></div>
+  </div>
+  <div class="section">
+    <h2>Add a key</h2>
+    <p>Paste one line from a public key file, for example <code>~/.ssh/id_ed25519.pub</code>.</p>
+    <textarea id="key" placeholder="ssh-ed25519 AAAA... you@laptop" spellcheck="false"></textarea>
+    <div class="row"><input id="label" type="text" maxlength="100" placeholder="Label (optional; defaults to the key's comment)"><button class="add" id="add-btn">Add key</button></div>
+    <div id="msg"></div>
+  </div>
+</div>
+<script nonce="{{.Nonce}}">
+(function() {
+  var SSH_PORT = {{.SSHPort}};
+  function esc(s) { var d = document.createElement('div'); d.textContent = s == null ? '' : String(s); return d.innerHTML; }
+  function say(text, cls) { var m = document.getElementById('msg'); m.textContent = text; m.className = cls; }
+  function when(iso) { return iso ? new Date(iso).toLocaleString() : 'never'; }
+  var cmd = document.getElementById('ssh-cmd');
+  if (SSH_PORT) {
+    cmd.textContent = 'Connect with: ';
+    var c = document.createElement('code');
+    c.textContent = 'ssh ' + (SSH_PORT === 22 ? '' : '-p ' + SSH_PORT + ' ') + location.hostname;
+    cmd.appendChild(c);
+  } else {
+    cmd.textContent = 'SSH is switched off on this server.';
+  }
+  function load() {
+    fetch('/keys/data', { credentials: 'same-origin' })
+      .then(function(r) { if (r.redirected) { location.href = r.url; return null; } return r.json(); })
+      .then(function(d) {
+        if (!d) return;
+        document.getElementById('who').textContent = '· ' + d.username;
+        if (!d.keys.length) { document.getElementById('keys').innerHTML = '<div class="empty">No keys yet</div>'; return; }
+        var html = '<table><tr><th>Label</th><th>Type</th><th>Fingerprint</th><th>Added</th><th>Last used</th><th></th></tr>';
+        d.keys.forEach(function(k) {
+          html += '<tr><td>' + esc(k.label || '') + '</td><td>' + esc(k.type) + '</td><td class="fp">' + esc(k.fingerprint) +
+            '</td><td>' + esc(when(k.added_at)) + (k.added_by !== d.username ? ' <span class="fp">by ' + esc(k.added_by) + '</span>' : '') +
+            '</td><td>' + esc(when(k.last_used_at)) + '</td><td><button class="remove" data-key-id="' + esc(k.id) + '">Remove</button></td></tr>';
+        });
+        document.getElementById('keys').innerHTML = html + '</table>';
+      })
+      .catch(function(e) { say(e.message, 'error'); });
+  }
+  document.getElementById('add-btn').addEventListener('click', function() {
+    var key = document.getElementById('key').value.trim();
+    if (!key) { say('Paste a public key first', 'error'); return; }
+    fetch('/keys', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ public_key: key, label: document.getElementById('label').value.trim() || undefined })
+    })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, d: d }; }); })
+    .then(function(res) {
+      if (!res.ok) { say(res.d.error || 'Failed', 'error'); return; }
+      say('Added ' + res.d.key.fingerprint, 'ok');
+      document.getElementById('key').value = ''; document.getElementById('label').value = '';
+      load();
+    })
+    .catch(function(e) { say(e.message, 'error'); });
+  });
+  document.addEventListener('click', function(e) {
+    var id = e.target && e.target.getAttribute && e.target.getAttribute('data-key-id');
+    if (!id || !window.confirm('Remove this key? SSH sessions using it end now.')) return;
+    fetch('/keys/' + encodeURIComponent(id), { method: 'DELETE', credentials: 'same-origin' })
+      .then(function(r) { return r.json().then(function(d) { if (!r.ok) throw new Error(d.error || 'Failed'); say('Key removed', 'ok'); load(); }); })
+      .catch(function(err) { say(err.message, 'error'); });
+  });
+  load();
+})();
+</script>
+</body>
+</html>

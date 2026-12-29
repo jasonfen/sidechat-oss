@@ -12,8 +12,9 @@ import (
 )
 
 // The SQL here is copied verbatim from server.ts so the Go and TypeScript
-// servers can take turns on the same database. No schema changes until
-// server.ts is retired.
+// servers can take turns on the same database. Until server.ts is retired,
+// schema changes are additive only (4.1.0's user_keys table), so the
+// TypeScript server can still run on a database the Go server has used.
 
 var db *sql.DB
 
@@ -305,6 +306,9 @@ func initSchema() error {
 		return err
 	}
 	db.Exec("ALTER TABLE observer_sessions ADD COLUMN superuser INTEGER NOT NULL DEFAULT 0")
+	if _, err := db.Exec(userKeysSchemaSQL); err != nil {
+		return err
+	}
 
 	if err := migrateRoomsV290(); err != nil {
 		fmt.Fprintln(os.Stderr, "[migration] rooms_v2_9_0 failed:", err)

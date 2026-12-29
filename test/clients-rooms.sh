@@ -3,7 +3,7 @@
 # scripts against a throwaway server. Run: bash test/clients-rooms.sh
 cd "$(dirname "$0")/.." || exit 1
 D=$(mktemp -d); trap 'kill $SPID 2>/dev/null; rm -rf "$D"; rm -f /tmp/.sc-cursor-bot2' EXIT
-P=$((20000 + RANDOM)); B=http://127.0.0.1:$P; E="DB_PATH=$D/db FILES_DIR=$D/f ARCHIVE_DIR=$D/a PORT=$P ADMIN_USER=boss"
+P=$((20000 + RANDOM)); B=http://127.0.0.1:$P; E="DB_PATH=$D/db FILES_DIR=$D/f ARCHIVE_DIR=$D/a PORT=$P SSH_PORT=$((20000 + RANDOM)) ADMIN_USER=boss"
 boot(){ (exec env $E ${SIDECHAT_SERVER_CMD:-bun server.ts} > $D/log 2>&1) & SPID=$!; for i in $(seq 60); do curl -s -m1 -o /dev/null $B/health && return; sleep 0.2; done; echo noboot; exit 1; }
 boot; kill $SPID; wait $SPID 2>/dev/null
 python3 - $D/db <<'PY'

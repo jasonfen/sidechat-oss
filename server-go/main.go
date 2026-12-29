@@ -41,6 +41,8 @@ type config struct {
 	MCPSessionMaxHours, AdminSessionTTLHours int
 	NonceTTLSeconds                          int
 	CanonicalHost, MetricsToken, PublicURL   string
+	SSHPort                                  int
+	SSHPublicPort                            int // the port people connect to (e.g. 22 when Tailscale maps it); shown on /keys
 }
 
 var cfg config
@@ -86,6 +88,8 @@ func loadConfig() {
 		CanonicalHost:        envStr("CANONICAL_HOST", ""),
 		MetricsToken:         envStr("METRICS_TOKEN", ""),
 		PublicURL:            strings.TrimSpace(envStr("PUBLIC_URL", "")),
+		SSHPort:              envInt("SSH_PORT", 2222),
+		SSHPublicPort:        envInt("SSH_PUBLIC_PORT", envInt("SSH_PORT", 2222)),
 	}
 }
 
@@ -188,11 +192,6 @@ func main() {
 	initMessageCounter()
 	every(ARCHIVE_INTERVAL, writeArchive)
 
-	// SIGTERM/SIGINT exit 0, as server.ts does.
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	go func() { <-sig; os.Exit(0) }()
-
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
 		fatal(err)
@@ -218,6 +217,12 @@ func main() {
 	if cfg.MetricsToken == "" {
 		logError("  WARN: /metrics is public — set METRICS_TOKEN to gate it behind a bearer token")
 	}
+	stopSSH := startSSH()
+
+	// SIGTERM/SIGINT exit 0, as server.ts does, after telling SSH sessions.
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	go func() { <-sig; stopSSH(); os.Exit(0) }()
 
 	// No WriteTimeout or IdleTimeout: SSE streams stay open (Bun idleTimeout: 0).
 	srv := &http.Server{Handler: newHandler(), ReadHeaderTimeout: 30 * time.Second}

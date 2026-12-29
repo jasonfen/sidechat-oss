@@ -11,7 +11,7 @@ set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 D=$(mktemp -d); trap 'kill $SPID 2>/dev/null; rm -rf "$D"' EXIT
 P=$((20000 + RANDOM)); export UI_BASE=http://127.0.0.1:$P
-E="DB_PATH=$D/db FILES_DIR=$D/f ARCHIVE_DIR=$D/a PORT=$P ADMIN_USER=boss"
+E="DB_PATH=$D/db FILES_DIR=$D/f ARCHIVE_DIR=$D/a PORT=$P SSH_PORT=$((20000 + RANDOM)) ADMIN_USER=boss"
 boot(){ (cd "$REPO" && exec env $E ${SIDECHAT_SERVER_CMD:-bun server.ts} > "$D/log" 2>&1) & SPID=$!; for i in $(seq 60); do curl -s -m1 -o /dev/null "$UI_BASE/health" && return; sleep 0.2; done; echo "server did not start"; cat "$D/log"; exit 1; }
 boot; kill $SPID; wait $SPID 2>/dev/null || true
 python3 - "$D/db" <<'PY'
