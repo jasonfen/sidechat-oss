@@ -22,26 +22,24 @@ import (
 // hub as /events, with the same room filtering. Bubble Tea v2 picks the
 // colour profile per session, so the package-level styles are safe to share.
 
-// The palette uses only the 16 basic terminal colours (0-15): every terminal
-// draws them and they follow the user's theme. Some terminals that claim
-// xterm-256color ignore 256-colour codes and show them as plain text.
 var (
-	stDim       = lipgloss.NewStyle().Foreground(lipgloss.Color("8"))
-	stTitle     = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
-	stNick      = lipgloss.NewStyle().Foreground(lipgloss.Color("12"))
-	stMe        = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	stMention   = lipgloss.NewStyle().Foreground(lipgloss.Color("14"))
-	stMentionMe = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("3")).Bold(true)
+	stDim       = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	stTitle     = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
+	stNick      = lipgloss.NewStyle().Foreground(lipgloss.Color("75"))
+	stMe        = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	stMention   = lipgloss.NewStyle().Foreground(lipgloss.Color("81"))
+	stMentionMe = lipgloss.NewStyle().Foreground(lipgloss.Color("0")).Background(lipgloss.Color("214")).Bold(true)
 	stSelected  = lipgloss.NewStyle().Reverse(true)
-	stErr       = lipgloss.NewStyle().Foreground(lipgloss.Color("9"))
-	stUnread    = lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
-	stBell      = lipgloss.NewStyle().Foreground(lipgloss.Color("9")).Bold(true)
-	// Receipt states, one colour each: read green, working yellow, delivered cyan.
-	stRead      = lipgloss.NewStyle().Foreground(lipgloss.Color("10")).Bold(true)
-	stWorking   = lipgloss.NewStyle().Foreground(lipgloss.Color("11")).Bold(true)
-	stDelivered = lipgloss.NewStyle().Foreground(lipgloss.Color("14")).Bold(true)
-	stBar       = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	stBox       = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("8"))
+	stErr       = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	stUnread    = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
+	stBell      = lipgloss.NewStyle().Foreground(lipgloss.Color("203")).Bold(true)
+	// Receipt states, one colour each: read green, working yellow, delivered
+	// cyan (bright, so none of them reads as the grey of plain text).
+	stRead      = lipgloss.NewStyle().Foreground(lipgloss.Color("46")).Bold(true)
+	stWorking   = lipgloss.NewStyle().Foreground(lipgloss.Color("226")).Bold(true)
+	stDelivered = lipgloss.NewStyle().Foreground(lipgloss.Color("51")).Bold(true)
+	stBar       = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	stBox       = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("240"))
 )
 
 const tuiPage = 50 // messages per history page
