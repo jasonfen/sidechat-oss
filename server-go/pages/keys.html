@@ -36,6 +36,7 @@
   button.remove { border-color: #da3633; color: var(--alert); }
   #msg { margin-top: 8px; font-size: 13px; min-height: 18px; }
   #msg.error { color: var(--alert); } #msg.ok { color: var(--ok); }
+  .hint { color: var(--txt-3); font-size: 12px; word-break: break-all; }
 </style>
 </head>
 <body>
@@ -47,6 +48,7 @@
   <div class="section">
     <p>Link an SSH public key to your account to use SideChat from a terminal. Your key is your login: the username you type is ignored.</p>
     <p id="ssh-cmd"></p>
+    <p id="host-fp" class="hint"></p>
   </div>
   <div class="section">
     <h2>Your keys</h2>
@@ -70,6 +72,14 @@
     var c = document.createElement('code');
     c.textContent = 'ssh ' + (SSH_PORT === 22 ? '' : '-p ' + SSH_PORT + ' ') + location.hostname;
     cmd.appendChild(c);
+    var HOST_FP = {{.HostFP}};
+    if (HOST_FP) {
+      var hf = document.getElementById('host-fp');
+      hf.appendChild(document.createTextNode('The first time you connect, check that SSH shows this server key: '));
+      var f = document.createElement('code');
+      f.textContent = HOST_FP;
+      hf.appendChild(f);
+    }
   } else {
     cmd.textContent = 'SSH is switched off on this server.';
   }

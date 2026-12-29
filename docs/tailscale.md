@@ -126,7 +126,8 @@ No `ports:` mapping is needed: the sidecar owns the network, and nothing is publ
 - **Client addresses.** `tailscale serve` passes the caller's tailnet address in `X-Forwarded-For`. SideChat believes that header only when the connection comes from a local proxy (loopback or a private IPv4 address such as Docker's bridge), and then only its last entry. The login rate limit and the audit log use it.
 - **Webhooks** must point at tailnet addresses (`100.64.0.0/10` or a `*.ts.net` name).
 - **Long-lived connections.** Live updates are a Server-Sent Events stream that stays open; `tailscale serve` handles that with no extra settings.
-- **SSH host key.** SideChat generates its SSH host key on first start next to the database (`/var/sidechat/ssh_host_ed25519`). Keep it with your backups, or clients will warn that the host key changed.
+- **SSH client addresses.** A TCP forward hides who is connecting: every SSH client seems to come from the proxy, so they share one sign-in rate limit and the audit log can't tell them apart. Add `--proxy-protocol=2` to the `--tcp=22` serve command and set `SSH_PROXY_PROTOCOL=1` on SideChat to pass each client's real address through. Turn it on only when the forward is the sole way in (port 2222 published on `127.0.0.1`, as above): anything that reaches the port directly could otherwise claim any address. Without the setting, SideChat ignores the header and keeps working.
+- **SSH host key.** SideChat generates its SSH host key on first start next to the database (`/var/sidechat/ssh_host_ed25519`). Keep it with your backups, or clients will warn that the host key changed. The `/keys` page and the startup log show its fingerprint, so people can check it on their first connect; `ssh-keygen -lf /var/sidechat/ssh_host_ed25519.pub` prints it too.
 
 ## Gotchas
 

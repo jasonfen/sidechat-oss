@@ -138,19 +138,20 @@ func keyIdParam(v string) (any, bool) {
 type keysPageData struct {
 	Nonce   string
 	SSHPort int
+	HostFP  string
 }
 
 var keysTmpl = mustPage("keys.html")
 
 // GET /keys — the User's SSH keys page.
 func handleKeysPage(w http.ResponseWriter, r *http.Request) {
-	writeHTML(w, 200, renderPage(keysTmpl, keysPageData{Nonce: st(r).cspNonce, SSHPort: sshShownPort()}))
+	writeHTML(w, 200, renderPage(keysTmpl, keysPageData{Nonce: st(r).cspNonce, SSHPort: sshShownPort(), HostFP: jsonString(sshHostFP)}))
 }
 
 // GET /keys/data
 func handleKeysData(w http.ResponseWriter, r *http.Request) {
 	o := st(r).observer
-	writeJSON(w, 200, obj("username", o.Get("username"), "keys", keysOf(o.Get("observer_id")), "ssh_port", sshShownPort()))
+	writeJSON(w, 200, obj("username", o.Get("username"), "keys", keysOf(o.Get("observer_id")), "ssh_port", sshShownPort(), "host_key_fingerprint", sshHostFP))
 }
 
 // DELETE /keys/:id — one of the caller's own keys.

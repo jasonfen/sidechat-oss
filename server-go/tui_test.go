@@ -146,3 +146,60 @@ func TestEscConfirmsQuit(t *testing.T) {
 		t.Fatal("y should quit")
 	}
 }
+
+func TestSlashCommands(t *testing.T) {
+	roomsTestDB(t)
+	m := newTUI(1, "alice")
+	defer m.close()
+	run := func(line string) tea.Cmd { m.input.SetValue(line); return m.send() }
+
+	run("/tz Europe/London")
+	if m.loc.String() != "Europe/London" || mustRow("SELECT tz FROM observers WHERE id = 1").Str("tz") != "Europe/London" {
+		t.Fatalf("/tz: loc=%v status=%q", m.loc, m.status)
+	}
+	run("/tz Not/AZone")
+	if m.loc.String() != "Europe/London" || !strings.Contains(m.status, "Unknown time zone") {
+		t.Fatalf("bad /tz changed things: %v %q", m.loc, m.status)
+	}
+	run("/bell off")
+	if m.bellOn || mustRow("SELECT ssh_bell FROM observers WHERE id = 1").Int("ssh_bell") != 0 {
+		t.Fatal("/bell off didn't stick")
+	}
+	m2 := newTUI(1, "alice") // a new session picks the settings up
+	defer m2.close()
+	if m2.bellOn || m2.loc.String() != "Europe/London" {
+		t.Fatalf("prefs not loaded: bell=%v loc=%v", m2.bellOn, m2.loc)
+	}
+	run("/join #ops")
+	if m.curRoom().Slug != "ops" {
+		t.Fatalf("/join: in %q", m.curRoom().Slug)
+	}
+	run("/frobnicate")
+	if !strings.Contains(m.status, "Unknown command") {
+		t.Fatalf("unknown command: %q", m.status)
+	}
+	run("/help")
+	if !m.showHelp {
+		t.Fatal("/help didn't open the overlay")
+	}
+	if cmd := run("/quit"); cmd == nil {
+		t.Fatal("/quit didn't quit")
+	}
+	if m.input.Value() != "" {
+		t.Fatal("a command should clear the compose line")
+	}
+}
+
+func TestHubMentionRingsBell(t *testing.T) {
+	roomsTestDB(t)
+	m := newTUI(1, "alice")
+	defer m.close()
+	mention := `{"id":99,"timestamp":"2026-12-29T10:00:00.000Z","sender":"bot1","content":"@alice hi","mentions":["alice"],"room":"general"}`
+	if !m.onHub(hubMsg{{event: "message", data: mention}}) {
+		t.Fatal("a mention from someone else should ring")
+	}
+	own := `{"id":100,"timestamp":"2026-12-29T10:00:00.000Z","sender":"alice","content":"hi","mentions":[],"room":"general"}`
+	if m.onHub(hubMsg{{event: "message", data: own}}) {
+		t.Fatal("my own message shouldn't ring")
+	}
+}

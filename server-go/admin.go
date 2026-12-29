@@ -264,6 +264,8 @@ func handleObserverRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mustExec("DELETE FROM observer_sessions WHERE observer_id = ?", id)
+	// Keys go too: re-creating the username later must not revive them.
+	mustExec("DELETE FROM user_keys WHERE observer_id = ?", id)
 	sshKick(target.Int("id"), "", "your account was revoked")
 	logEvent("observer.revoke.ok", "actor_observer_id", s.adminObserverID, "actor_username", s.adminUsername,
 		"target_id", target.Get("id"), "target_username", target.Get("username"), "role_before", target.Get("role"), "ip", ip)

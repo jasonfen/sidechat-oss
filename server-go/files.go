@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -238,6 +239,7 @@ type upload struct {
 	isFile bool
 	name   string // "" is File.name undefined
 	data   []byte
+	tooBig bool // the body went past the upload limit
 }
 
 // formFile is Hono's parseBody()["file"]: the last "file" field of a
@@ -263,10 +265,17 @@ func formFile(r *http.Request) *upload {
 		if err == io.EOF {
 			return last
 		}
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return &upload{tooBig: true}
+		}
 		if err != nil {
 			panic(err)
 		}
 		data, err := io.ReadAll(part)
+		if errors.As(err, &tooBig) {
+			return &upload{tooBig: true}
+		}
 		if err != nil {
 			panic(err)
 		}
@@ -293,7 +302,13 @@ func handleFilesUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The body itself is capped too, as Content-Length can be absent or wrong.
+	r.Body = http.MaxBytesReader(w, r.Body, int64(limits.maxFileSize)+65536)
 	file := formFile(r)
+	if file != nil && file.tooBig {
+		tooLarge(w, limits)
+		return
+	}
 	if file == nil || !file.isFile {
 		errJSON(w, 400, "Missing file field")
 		return

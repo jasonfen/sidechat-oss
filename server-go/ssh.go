@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -86,14 +87,59 @@ type sshLive struct {
 	prog             *tea.Program
 	start            time.Time
 	reason           string // why the server ended it; guarded by sshMu
+	m                *tuiModel
+	once             sync.Once
+	ended            chan struct{}
 }
 
-type sshCtxKey string
+// end tears the chat down once: when its session's program has gone
+// (sshAfter), or when the connection drops first.
+func (l *sshLive) end() {
+	l.once.Do(func() {
+		l.m.close()
+		sshMu.Lock()
+		delete(sshLives, l)
+		sshMu.Unlock()
+		close(l.ended)
+	})
+}
 
+// State is kept per session, not in the connection's context: one SSH
+// connection can carry several sessions (ControlMaster), which share it.
 var (
 	sshMu    sync.Mutex
 	sshLives = map[*sshLive]bool{}
+	sshEnds  = map[ssh.Session]string{}     // why a session was refused, for sshAfter
+	sshLinks = map[ssh.Session]*linkModel{} // open link screens
 )
+
+// maxLinkScreens caps link screens across the server: anyone who can reach
+// the port can open one with a fresh key.
+const maxLinkScreens = 20
+
+func setEnd(s ssh.Session, msg string) {
+	sshMu.Lock()
+	sshEnds[s] = msg
+	sshMu.Unlock()
+}
+
+// linkDone stops counting a session's link screen (linked, or gone).
+func linkDone(s ssh.Session) {
+	sshMu.Lock()
+	delete(sshLinks, s)
+	sshMu.Unlock()
+}
+
+func liveFor(s ssh.Session) *sshLive {
+	sshMu.Lock()
+	defer sshMu.Unlock()
+	for l := range sshLives {
+		if l.sess == s {
+			return l
+		}
+	}
+	return nil
+}
 
 // kickMsg tells a session's screen to quit.
 type kickMsg struct{}
@@ -142,23 +188,33 @@ func sshLiveCount() int {
 // reason in the context for sshAfter) when the key no longer maps to an
 // active User.
 func sshProgram(s ssh.Session) *tea.Program {
-	ctx := s.Context()
 	ip := addrIP(s.RemoteAddr())
 	pk := s.PublicKey()
 	if pk == nil {
-		ctx.SetValue(sshCtxKey("end"), "SideChat only accepts SSH public keys.")
+		setEnd(s, "SideChat only accepts SSH public keys.")
 		return nil
 	}
 	fp := gossh.FingerprintSHA256(pk)
 	owner, reason := keyOwner(fp)
 	if reason == "unknown_key" {
 		lm := newLinkModel(s, pk, fp, ip)
+		sshMu.Lock()
+		full := len(sshLinks) >= maxLinkScreens
+		if !full {
+			sshLinks[s] = lm
+		}
+		sshMu.Unlock()
+		if full {
+			logEvent("ssh.denied", "fingerprint", fp, "reason", "link_screens_full", "ip", ip)
+			setEnd(s, "SideChat: too many people are linking keys right now; try again in a minute.\r\n")
+			return nil
+		}
 		lm.prog = tea.NewProgram(lm, bm.MakeOptions(s)...)
 		return lm.prog
 	}
 	if owner == nil {
 		logEvent("ssh.denied", "fingerprint", fp, "reason", reason, "ip", ip)
-		ctx.SetValue(sshCtxKey("end"), inactiveKeyScreen(fp))
+		setEnd(s, inactiveKeyScreen(fp))
 		return nil
 	}
 	// The chat model must exist before its program, and beginChat needs the
@@ -167,7 +223,7 @@ func sshProgram(s ssh.Session) *tea.Program {
 	prog := tea.NewProgram(h, bm.MakeOptions(s)...)
 	chat, deny := beginChat(s, prog, owner, fp, ip)
 	if chat == nil {
-		ctx.SetValue(sshCtxKey("end"), deny)
+		setEnd(s, deny)
 		return nil
 	}
 	h.chat = chat
@@ -194,19 +250,22 @@ func beginChat(s ssh.Session, prog *tea.Program, owner Row, fp, ip string) (*tui
 	mustExec("UPDATE observers SET last_seen = ?, last_ip = ? WHERE id = ?", now, ip, owner.Get("id"))
 	logEvent("ssh.login", "username", owner.Get("username"), "fingerprint", fp, "ip", ip)
 
-	ctx := s.Context()
 	m := newTUI(owner.Int("id"), owner.Str("username"))
-	live := &sshLive{observerID: owner.Int("id"), username: owner.Str("username"), fp: fp, ip: ip, sess: s, prog: prog, start: time.Now()}
+	for _, e := range s.Environ() { // a client with `SendEnv TZ` tells us its zone
+		if tz, ok := strings.CutPrefix(e, "TZ="); ok {
+			m.loadPrefs(tz)
+		}
+	}
+	live := &sshLive{observerID: owner.Int("id"), username: owner.Str("username"), fp: fp, ip: ip, sess: s, prog: prog, start: time.Now(), m: m, ended: make(chan struct{})}
 	sshMu.Lock()
 	sshLives[live] = true
 	sshMu.Unlock()
-	ctx.SetValue(sshCtxKey("live"), live)
-	go func() {
-		<-ctx.Done()
-		m.close()
-		sshMu.Lock()
-		delete(sshLives, live)
-		sshMu.Unlock()
+	go func() { // fallback: the connection dropped before sshAfter ran
+		select {
+		case <-s.Context().Done():
+			live.end()
+		case <-live.ended:
+		}
 	}()
 	return m, ""
 }
@@ -221,12 +280,17 @@ func inactiveKeyScreen(fp string) string {
 // session, if it did, and logs the logout.
 func sshAfter(next ssh.Handler) ssh.Handler {
 	return func(s ssh.Session) {
-		ctx := s.Context()
-		if msg, ok := ctx.Value(sshCtxKey("end")).(string); ok {
+		linkDone(s)
+		sshMu.Lock()
+		msg, refused := sshEnds[s]
+		delete(sshEnds, s)
+		sshMu.Unlock()
+		if refused {
 			wish.Fatal(s, msg)
 			return
 		}
-		if l, ok := ctx.Value(sshCtxKey("live")).(*sshLive); ok {
+		if l := liveFor(s); l != nil {
+			l.end()
 			sshMu.Lock()
 			reason := l.reason
 			sshMu.Unlock()
@@ -240,6 +304,10 @@ func sshAfter(next ssh.Handler) ssh.Handler {
 		next(s)
 	}
 }
+
+// sshHostFP is the host key's SHA256 fingerprint, shown on /keys so people
+// can check it before typing a password into the first connect.
+var sshHostFP string
 
 func orUndefined(s string) any {
 	if s == "" {
@@ -274,6 +342,14 @@ func startSSH() (stop func()) {
 		return func() {}
 	}
 	srv.HandshakeTimeout = 30 * time.Second
+	// Only with a proxy that is the sole way in: whatever reaches the port
+	// directly could otherwise claim any source address.
+	srv.EnableProxyProtocol = cfg.SSHProxyProtocol
+	if pem, err := os.ReadFile(hostKey); err == nil {
+		if signer, err := gossh.ParsePrivateKey(pem); err == nil {
+			sshHostFP = gossh.FingerprintSHA256(signer.PublicKey())
+		}
+	}
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.SSHPort))
 	if err != nil {
 		logError("SSH disabled:", err)
@@ -284,7 +360,11 @@ func startSSH() (stop func()) {
 			logError("SSH server:", err)
 		}
 	}()
-	fmt.Printf("  SSH:     :%d (host key %s)\n", cfg.SSHPort, hostKey)
+	proxy := ""
+	if cfg.SSHProxyProtocol {
+		proxy = ", PROXY protocol on"
+	}
+	fmt.Printf("  SSH:     :%d (host key %s %s%s)\n", cfg.SSHPort, hostKey, sshHostFP, proxy)
 	return func() {
 		if sshLiveCount() > 0 {
 			sshKick(0, "", "SideChat is restarting")

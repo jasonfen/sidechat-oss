@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"time"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -47,16 +48,32 @@ func newLinkModel(s ssh.Session, pk ssh.PublicKey, fp, ip string) *linkModel {
 	p.Prompt = "Password: "
 	p.CharLimit = 256
 	p.EchoMode = textinput.EchoPassword
+	// Ctrl+V would read the *server's* clipboard; terminal paste still works.
+	u.KeyMap.Paste.SetEnabled(false)
+	p.KeyMap.Paste.SetEnabled(false)
 	return &linkModel{sess: s, keyLine: strings.TrimSpace(string(gossh.MarshalAuthorizedKey(pk))), fp: fp, ip: ip, user: u, pass: p}
 }
 
-func (m *linkModel) Init() tea.Cmd { return m.user.Focus() }
+// linkDeadline ends a link screen nobody finishes.
+const linkDeadline = 2 * time.Minute
+
+type linkTimeout struct{}
+
+func (m *linkModel) Init() tea.Cmd {
+	return tea.Batch(m.user.Focus(), tea.Tick(linkDeadline, func(time.Time) tea.Msg { return linkTimeout{} }))
+}
 
 func (m *linkModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 	case kickMsg:
+		return m, tea.Quit
+	case linkTimeout:
+		if m.busy {
+			return m, nil
+		}
+		m.msg, m.finished = "Timed out; reconnect to try again.", true
 		return m, tea.Quit
 	case linkResult:
 		m.busy = false
@@ -162,6 +179,7 @@ func (m *linkModel) check(username, password string) tea.Cmd {
 
 // startChat swaps this session over to the chat once the key is linked.
 func (m *linkModel) startChat(owner Row) (tea.Model, tea.Cmd) {
+	linkDone(m.sess)
 	chat, deny := beginChat(m.sess, m.prog, owner, m.fp, m.ip)
 	if chat == nil {
 		m.msg, m.finished = deny, true

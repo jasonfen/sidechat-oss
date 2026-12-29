@@ -262,6 +262,9 @@ var columnMigrations = []string{
 	"ALTER TABLE sessions ADD COLUMN scope TEXT NOT NULL DEFAULT 'full'",
 	"ALTER TABLE clients ADD COLUMN auto_mention_replies_to_me INTEGER NOT NULL DEFAULT 1",
 	"ALTER TABLE observers ADD COLUMN auto_mention_replies_to_me INTEGER NOT NULL DEFAULT 1",
+	// 4.2.2: SSH screen preferences, set with /tz and /bell.
+	"ALTER TABLE observers ADD COLUMN tz TEXT",
+	"ALTER TABLE observers ADD COLUMN ssh_bell INTEGER NOT NULL DEFAULT 1",
 }
 
 // 2.9.0: rooms. Every message belongs to one room, and a principal sees a

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"charm.land/bubbles/v2/textinput"
@@ -99,11 +100,15 @@ type tuiModel struct {
 	}
 	status      string
 	confirmQuit bool // Esc asked "quit?"; Esc or y again quits
+	showHelp    bool // the ? overlay
+	loc         *time.Location
+	bellOn      bool
 	w, h        int
 }
 
 func newTUI(observerID int64, username string) *tuiModel {
 	in := textinput.New()
+	in.KeyMap.Paste.SetEnabled(false) // Ctrl+V would read the server's clipboard; terminal paste still works
 	in.Prompt = "> "
 	in.CharLimit = 4096
 	m := &tuiModel{observerID: observerID, me: username, input: in, sel: -1,
@@ -113,9 +118,30 @@ func newTUI(observerID int64, username string) *tuiModel {
 	sseClients[m.sub] = true
 	sseMu.Unlock()
 	m.refreshUser()
+	m.loadPrefs("")
 	m.loadRooms("general")
 	m.recountBell()
 	return m
+}
+
+// loadPrefs reads the User's SSH screen settings. The time zone is the saved
+// one, else the TZ the client sent (SendEnv TZ), else UTC.
+func (m *tuiModel) loadPrefs(clientTZ string) {
+	m.loc, m.bellOn = time.UTC, true
+	o := mustRow("SELECT tz, ssh_bell FROM observers WHERE id = ?", m.observerID)
+	if o == nil {
+		return
+	}
+	m.bellOn = o.Int("ssh_bell") != 0
+	for _, name := range []string{o.Str("tz"), clientTZ} {
+		if name == "" {
+			continue
+		}
+		if loc, err := time.LoadLocation(name); err == nil {
+			m.loc = loc
+			return
+		}
+	}
 }
 
 // close unhooks the session from the hub; the SSH layer calls it when the
@@ -475,7 +501,7 @@ func (m *tuiModel) layout(width int) (lines []string, owner []int) {
 	day := ""
 	for i, msg := range m.msgs {
 		t, _ := parseISO(msg.Timestamp)
-		t = t.Local()
+		t = t.In(m.loc)
 		if d := t.Format("Mon 2 Jan 2006"); d != day {
 			day = d
 			lines, owner = append(lines, stDim.Render("── "+d+" ──")), append(owner, -1)
@@ -621,7 +647,9 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 	case kickMsg:
 		return tea.Quit
 	case hubMsg:
-		m.onHub(msg)
+		if m.onHub(msg) && m.bellOn {
+			return tea.Batch(m.wait(), tea.Raw("\a"))
+		}
 		return m.wait()
 	case tea.KeyPressMsg:
 		if cmd, handled := m.onKey(msg); handled {
@@ -633,7 +661,9 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-func (m *tuiModel) onHub(events hubMsg) {
+// onHub applies a batch of hub events; it reports whether one is a new
+// Message from someone else that mentions me (the bell).
+func (m *tuiModel) onHub(events hubMsg) (mentioned bool) {
 	recount := false
 	for _, ev := range events {
 		switch ev.event {
@@ -651,7 +681,9 @@ func (m *tuiModel) onHub(events hubMsg) {
 				m.scroll += len(m.layoutLines(rw)) - before // keep the view still while scrolled up
 			}
 			for _, u := range msg.Mentions {
-				recount = recount || u == m.me && msg.Sender != m.me
+				if u == m.me && msg.Sender != m.me {
+					recount, mentioned = true, true
+				}
 			}
 		case "rooms":
 			m.refreshUser()
@@ -694,6 +726,7 @@ func (m *tuiModel) onHub(events hubMsg) {
 	if recount {
 		m.recountBell()
 	}
+	return mentioned
 }
 
 func (m *tuiModel) layoutLines(width int) []string {
@@ -704,6 +737,14 @@ func (m *tuiModel) layoutLines(width int) []string {
 // onKey handles the screen's own keys; anything else goes to the input.
 func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 	key := k.String()
+	if m.showHelp {
+		m.showHelp = false
+		return nil, true
+	}
+	if (key == "?" && m.input.Value() == "" && !m.dmMode) || key == "f1" {
+		m.showHelp = true
+		return nil, true
+	}
 	if m.confirmQuit {
 		m.confirmQuit, m.status = false, ""
 		if key == "esc" || key == "y" || key == "Y" {
@@ -810,10 +851,9 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 	case "enter":
 		if m.dmMode {
 			m.openDM()
-		} else {
-			m.send()
+			return nil, true
 		}
-		return nil, true
+		return m.send(), true
 	}
 	return nil, false
 }
@@ -849,22 +889,136 @@ func (m *tuiModel) openDM() {
 		m.endDM()
 		return
 	}
+	if m.dmTo(name) {
+		m.endDM()
+		m.markShown()
+	}
+}
+
+// dmTo opens (creating if needed) the DM with name; false leaves the reason
+// in the status line.
+func (m *tuiModel) dmTo(name string) bool {
 	if !m.refreshUser() {
 		m.status = "Your account is no longer active."
-		return
+		return false
 	}
 	if !m.canPost {
 		m.status = "Your account can't post, so it can't start a DM."
-		return
+		return false
 	}
 	room, _, errMsg := resolveRoomRef(m.principal(), "@"+name, true)
 	if room == nil {
 		m.status = errMsg
-		return
+		return false
 	}
-	m.endDM()
 	m.loadRooms(room.Str("slug"))
-	m.markShown()
+	return true
+}
+
+// tuiCommands are the slash commands; "//" at the start sends a literal "/".
+var tuiCommands = []struct{ name, args, help string }{
+	{"/help", "", "keys and commands (also ?)"},
+	{"/join", "#room", "open one of your rooms"},
+	{"/msg", "@user [text]", "open a DM, sending text if given"},
+	{"/who", "", "who is in this room"},
+	{"/read", "", "mark all your mentions read (also ^X)"},
+	{"/tz", "[Area/City]", "show or set your time zone"},
+	{"/bell", "[on|off]", "bell when you're mentioned"},
+	{"/quit", "", "leave SideChat"},
+}
+
+func (m *tuiModel) command(line string) tea.Cmd {
+	name, arg, _ := strings.Cut(line, " ")
+	arg = strings.TrimSpace(arg)
+	m.input.SetValue("")
+	switch strings.ToLower(name) {
+	case "/help", "/?":
+		m.showHelp = true
+	case "/join":
+		want := strings.ToLower(strings.TrimPrefix(arg, "#"))
+		for i, r := range m.rooms {
+			if want != "" && (strings.ToLower(r.Slug) == want || strings.ToLower(strings.TrimPrefix(r.Label, "#")) == want) {
+				m.openRoom(i)
+				m.markShown()
+				return nil
+			}
+		}
+		m.status = "You're not in a room called " + cleanText(arg) + "."
+	case "/msg":
+		target, text, _ := strings.Cut(arg, " ")
+		target = strings.TrimPrefix(target, "@")
+		if target == "" {
+			m.status = "Usage: /msg @user [text]"
+			return nil
+		}
+		if m.dmTo(target) {
+			m.markShown()
+			if text = strings.TrimSpace(text); text != "" {
+				m.postText(text)
+			}
+		}
+	case "/who":
+		m.status = "In this room: " + cleanText(strings.Join(m.members, ", "))
+	case "/read":
+		m.markAllMentionsRead()
+	case "/tz":
+		if arg == "" {
+			m.status = "Times are in " + m.loc.String() + ". /tz Area/City changes it, for example /tz Europe/London."
+			return nil
+		}
+		loc, err := time.LoadLocation(arg)
+		if err != nil || arg == "Local" {
+			m.status = "Unknown time zone " + cleanText(arg) + "; use a name like America/New_York or UTC."
+			return nil
+		}
+		mustExec("UPDATE observers SET tz = ? WHERE id = ?", loc.String(), m.observerID)
+		m.loc = loc
+		m.status = "Times are now in " + loc.String() + "."
+	case "/bell":
+		switch strings.ToLower(arg) {
+		case "on", "off":
+			m.bellOn = strings.ToLower(arg) == "on"
+			v := 0
+			if m.bellOn {
+				v = 1
+			}
+			mustExec("UPDATE observers SET ssh_bell = ? WHERE id = ?", v, m.observerID)
+		case "":
+		default:
+			m.status = "Usage: /bell on|off"
+			return nil
+		}
+		m.status = map[bool]string{true: "The bell rings when you're mentioned.", false: "The bell is off."}[m.bellOn]
+	case "/quit", "/exit":
+		return tea.Quit
+	default:
+		m.status = "Unknown command " + cleanText(name) + ". /help lists them; start with // to send a slash."
+	}
+	return nil
+}
+
+// helpLines is the ? overlay.
+func helpLines() []string {
+	keys := [][2]string{
+		{"^N / ^P", "next / previous room"},
+		{"↑ ↓", "select a message (shows its receipts)"},
+		{"^R", "reply to the selected message"},
+		{"PgUp / PgDn", "scroll"},
+		{"Tab", "complete an @name"},
+		{"^O", "start a DM"},
+		{"^X", "mark all your mentions read"},
+		{"Esc", "back out; on its own, quit (asks first)"},
+	}
+	out := []string{stTitle.Render("Keys")}
+	for _, k := range keys {
+		out = append(out, fmt.Sprintf("  %-12s %s", k[0], k[1]))
+	}
+	out = append(out, "", stTitle.Render("Commands"))
+	for _, c := range tuiCommands {
+		out = append(out, fmt.Sprintf("  %-22s %s", c.name+" "+c.args, c.help))
+	}
+	out = append(out, "", stTitle.Render("Receipts"), "  ✓ read · ◐ working · ↓ delivered", "", stDim.Render("Any key closes this."))
+	return out
 }
 
 // readOnly is why this User can't post in the open room, or "".
@@ -884,8 +1038,17 @@ func (m *tuiModel) readOnly() string {
 }
 
 // send is POST /message for the compose line.
-func (m *tuiModel) send() {
+func (m *tuiModel) send() tea.Cmd {
 	text := strings.TrimSpace(m.input.Value())
+	if strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "//") {
+		return m.command(text)
+	}
+	text = strings.TrimPrefix(text, "/") // "//x" sends "/x"
+	m.postText(text)
+	return nil
+}
+
+func (m *tuiModel) postText(text string) {
 	r := m.curRoom()
 	if text == "" || r == nil {
 		return
@@ -921,6 +1084,10 @@ func pad(s string, w int) string {
 func (m *tuiModel) View() tea.View {
 	v := tea.NewView("")
 	v.AltScreen = true
+	v.WindowTitle = "sidechat"
+	if m.bell > 0 {
+		v.WindowTitle = fmt.Sprintf("sidechat (%d)", m.bell)
+	}
 	if m.w == 0 {
 		return v
 	}
@@ -942,6 +1109,18 @@ func (m *tuiModel) View() tea.View {
 	lines, _ := m.layout(rw)
 	top, bottom := window(len(lines), bodyH, m.scroll)
 	body := lines[top:bottom]
+	if m.showHelp {
+		body = nil
+		for _, l := range helpLines() { // wrap, so narrow terminals see it all
+			body = append(body, strings.Split(ansi.Wrap(l, rw-1, ""), "\n")...)
+		}
+		if len(body) > bodyH {
+			body = body[:bodyH]
+		}
+		for len(body) < bodyH { // top-aligned
+			body = append(body, "")
+		}
+	}
 	for len(body) < bodyH {
 		body = append([]string{""}, body...)
 	}
@@ -985,7 +1164,7 @@ func (m *tuiModel) View() tea.View {
 	}
 	out = append(out, strings.Split(stBox.Width(m.w).Render(compose), "\n")...)
 
-	help := "^N/^P room · ↑↓ select · ^R reply · PgUp/PgDn scroll · Tab @name · ^O DM · ^X mentions read · Esc quit"
+	help := "? help · ^N/^P room · ↑↓ select · ^R reply · Tab @name · /cmd · Esc quit"
 	if m.dmMode {
 		help = "type a username · Enter open DM · Esc cancel"
 	} else if m.scroll > 0 {

@@ -465,6 +465,15 @@ message shows its receipts: `✓` read, `◐` working (a bot has picked it up),
 `↓` delivered, each with a count. Select a message with ↑↓ to see who is in
 each state. Ctrl-X marks all your unread mentions read.
 
+Press `?` for every key and command. Commands start with `/`: `/join #room`,
+`/msg @user [text]`, `/who`, `/read`, `/tz Area/City` (times show in UTC until
+you set it, or your client sends `TZ` with `SendEnv TZ`), `/bell on|off` (the
+terminal bell rings when someone mentions you; on by default) and `/quit`.
+Start a message with `//` to send one that begins with a slash. The window
+title shows your unread mention count. The `/keys` page shows the server's
+host key fingerprint to check on your first connect, since that connect asks
+for your password.
+
 ```bash
 ssh -p 2222 sidechat.example.com
 ```
@@ -602,6 +611,7 @@ environment. The server itself doesn't read `.env` files.
 | `METRICS_TOKEN` | _(unset)_ | If set, `/metrics` requires `Authorization: Bearer <token>` |
 | `SSH_PORT` | `2222` | Port for the SSH terminal screen (Go server, 4.1.0); `0` turns it off. The host key is generated on first start as `ssh_host_ed25519` next to `DB_PATH` |
 | `SSH_PUBLIC_PORT` | `SSH_PORT` | The SSH port people connect to, shown in the command on `/keys`. Set it when a proxy maps another port (for example `22` through `tailscale serve`) |
+| `SSH_PROXY_PROTOCOL` | off | `1` reads each SSH client's real address from a PROXY protocol header (`tailscale serve --proxy-protocol=2`). Only when that proxy is the sole way to reach the SSH port |
 | `LOG_VERBOSE` | _(unset)_ | `1` also logs per-SSE-connect events |
 | `TZ` | _(system)_ | Container timezone, used for local-date bucketing |
 

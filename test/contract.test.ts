@@ -394,6 +394,9 @@ describe("bot auth", () => {
 
   test("register with a non-JSON body", async () => {
     expect((await call("POST", "/register", JSONH, "{nope")).status).toBe(400);
+    // Bodies are capped at 1 MiB, before anything is parsed.
+    const big = JSON.stringify({ name: "x", public_key: "a".repeat(1100 * 1024) });
+    expect((await call("POST", "/register", JSONH, big)).status).toBe(400);
   });
 
   test("mcp-scope tokens: shape, allowed and refused endpoints", async () => {

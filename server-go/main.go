@@ -42,7 +42,8 @@ type config struct {
 	NonceTTLSeconds                          int
 	CanonicalHost, MetricsToken, PublicURL   string
 	SSHPort                                  int
-	SSHPublicPort                            int // the port people connect to (e.g. 22 when Tailscale maps it); shown on /keys
+	SSHPublicPort                            int  // the port people connect to (e.g. 22 when Tailscale maps it); shown on /keys
+	SSHProxyProtocol                         bool // a proxy in front (tailscale serve --proxy-protocol=2) sends each client's real address
 }
 
 var cfg config
@@ -90,6 +91,7 @@ func loadConfig() {
 		PublicURL:            strings.TrimSpace(envStr("PUBLIC_URL", "")),
 		SSHPort:              envInt("SSH_PORT", 2222),
 		SSHPublicPort:        envInt("SSH_PUBLIC_PORT", envInt("SSH_PORT", 2222)),
+		SSHProxyProtocol:     envStr("SSH_PROXY_PROTOCOL", "") == "1",
 	}
 }
 

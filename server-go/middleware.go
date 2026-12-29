@@ -54,7 +54,20 @@ func withMiddleware(mux *http.ServeMux) http.Handler {
 	h = crossSiteGuard(h)
 	h = recoverer(h)
 	h = securityHeaders(h)
-	return removeDotSegments(h)
+	return removeDotSegments(bodyLimit(h))
+}
+
+// maxBodyBytes caps request bodies; the upload route sets its own limit
+// from the file-size setting.
+const maxBodyBytes = 1 << 20
+
+func bodyLimit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Body != nil && r.URL.Path != "/files/upload" {
+			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // --- Server-Timing, CSP nonce, security headers ---
