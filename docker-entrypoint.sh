@@ -5,9 +5,9 @@ DATA_DIR="$(dirname "${DB_PATH:-/var/sidechat/sidechat.db}")"
 HASH_FILE="${DATA_DIR}/admin_password.hash"
 mkdir -p "$DATA_DIR"
 
-# Helper: bcrypt-hash whatever is passed as $1 using Bun.password.
+# Helper: bcrypt-hash whatever is passed as $1 (same format Bun.password wrote).
 hash_pw() {
-  bun -e "console.log(await Bun.password.hash(process.argv[1],{algorithm:'bcrypt'}))" "$1"
+  sidechat hash-password "$1"
 }
 
 if [ -n "${ADMIN_PASSWORD_HASH:-}" ]; then

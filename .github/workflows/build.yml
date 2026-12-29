@@ -10,7 +10,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server-go/go.mod
+          cache-dependency-path: server-go/go.sum
+      - uses: oven-sh/setup-bun@v2
+      - name: Go vet, unit tests, build
+        working-directory: server-go
+        run: |
+          go vet ./...
+          go test ./...
+          CGO_ENABLED=0 go build -o sidechat .
+      - name: Contract, rooms and client tests against the Go server
+        env:
+          SIDECHAT_SERVER_CMD: ./server-go/sidechat
+        run: |
+          bun test test/contract.test.ts test/rooms.test.ts
+          bash test/clients-rooms.sh
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -1,25 +1,30 @@
 # syntax=docker/dockerfile:1.7
 
-FROM oven/bun:1-alpine AS deps
-WORKDIR /app
-COPY package.json ./
-# No bun.lockb is committed (see .gitignore), so plain install is correct.
-RUN bun install --production --no-progress
+# The SideChat server, in Go (server-go/). The TypeScript server.ts is kept
+# in the repo until the Go server has run in production for a week.
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY server-go/go.mod server-go/go.sum ./
+RUN go mod download
+COPY server-go/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /sidechat .
 
-FROM oven/bun:1-alpine AS runtime
+FROM alpine:3 AS runtime
 WORKDIR /app
 
-# Operator tooling for Portainer's "Exec into container" console plus the
-# requested network utilities. bash gives Portainer a predictable shell;
-# bind-tools provides dig/nslookup; iputils provides a ping binary that works
-# for non-root users once we set the net_raw capability on it.
+# Operator tooling for the container console plus the requested network
+# utilities. bash gives a predictable shell; bind-tools provides dig/nslookup;
+# iputils provides a ping binary that works for non-root users once we set the
+# net_raw capability on it. The bun user (uid/gid 1000) matches the owner of
+# existing data volumes from the Bun image.
 RUN apk add --no-cache bash curl bind-tools iputils libcap \
  && setcap cap_net_raw+ep /bin/ping \
+ && addgroup -g 1000 bun && adduser -D -u 1000 -G bun bun \
  && mkdir -p /var/sidechat/archives /var/sidechat/files \
  && chown -R bun:bun /var/sidechat
 
-COPY --chown=bun:bun --from=deps /app/node_modules ./node_modules
-COPY --chown=bun:bun package.json server.ts ./
+COPY --from=build /sidechat /usr/local/bin/sidechat
+COPY --chown=bun:bun package.json ./
 COPY --chown=bun:bun static ./static
 COPY --chown=bun:bun install ./install
 COPY --chown=bun:bun docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
@@ -46,4 +51,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s \
   CMD wget -qO- http://127.0.0.1:${PORT}/health || exit 1
 
 ENTRYPOINT ["docker-entrypoint.sh"]
-CMD ["bun", "run", "server.ts"]
+CMD ["sidechat"]
