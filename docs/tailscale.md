@@ -16,6 +16,7 @@ services:
   sidechat:
     image: ghcr.io/jasonfen/sidechat-oss:latest
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "127.0.0.1:3000:3000"
       - "127.0.0.1:2222:2222"
@@ -93,6 +94,7 @@ services:
   sidechat:
     image: ghcr.io/jasonfen/sidechat-oss:latest
     restart: unless-stopped
+    stop_grace_period: 30s
     depends_on: [tailscale]
     network_mode: "service:tailscale"
     volumes:

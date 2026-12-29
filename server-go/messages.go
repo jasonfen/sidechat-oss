@@ -190,6 +190,24 @@ func handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, resp)
 }
 
+// postSystemNotice posts content in general as "system", skipping the
+// membership and dedup checks a real sender goes through.
+func postSystemNotice(content string) {
+	room := mustRow("SELECT id FROM rooms WHERE slug = 'general'")
+	if room == nil {
+		return
+	}
+	postMu.Lock()
+	defer postMu.Unlock()
+	messageCounter++
+	id, ts, roomID := messageCounter, nowISO(), room.Get("id")
+	mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, reply_to_id, room_id) VALUES (?, ?, 'system', ?, '[]', NULL, ?)",
+		id, ts, content, roomID)
+	broadcastEvent("message", obj("id", id, "timestamp", ts, "sender", "system", "content", content, "mentions", []string{},
+		"files", undefined, "reply_to_id", nil, "room", "general"), roomID)
+	logEvent("message.posted", "sender", "system", "room", "general", "length", jsLength(content))
+}
+
 // postMessage is POST /message after authentication: the SSH screen posts
 // through it too. sender must already be allowed to post (can_post); room
 // access is checked here. Returns the status and JSON body to answer with.

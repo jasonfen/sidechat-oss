@@ -35,7 +35,7 @@ async function startServer(name: string, extra: Record<string, string> = {}): Pr
     SSH_PORT: String(20000 + Math.floor(Math.random() * 20000)), // the Go server's SSH screen (4.1.0)
     ADMIN_PASSWORD_HASH: await Bun.password.hash(ADMIN_PW, { algorithm: "bcrypt", cost: 4 }),
     CANONICAL_HOST: "", PUBLIC_URL: "http://sidechat.test", METRICS_TOKEN: "", LOG_VERBOSE: "",
-    NONCE_TTL_SECONDS: String(NONCE_TTL),
+    NONCE_TTL_SECONDS: String(NONCE_TTL), SHUTDOWN_NOTICE_SECONDS: "0",
     ...extra,
   };
   delete env.INSTALL_DIR; // default: <repo>/install
@@ -1370,6 +1370,16 @@ describe("SSE /events", () => {
     open.push(again);
     for (const ev of open) await ev.close();
   });
+});
+
+// ============================================================ shutdown
+
+test("SIGTERM posts a notice in general, keeps serving, then exits", async () => {
+  const s = await startServer("shutdown", { SHUTDOWN_NOTICE_SECONDS: "1" });
+  const t0 = Date.now();
+  await s.stop();
+  expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
+  expect(s.log()).toMatch(/message\.posted.*system.*general/);
 });
 
 // ============================================================ archive

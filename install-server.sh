@@ -93,6 +93,7 @@ services:
     image: $IMAGE
     container_name: sidechat
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "$PORT:3000"
     volumes:

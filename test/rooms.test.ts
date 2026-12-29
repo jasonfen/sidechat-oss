@@ -19,6 +19,7 @@ const env = {
   SSH_PORT: String(20000 + Math.floor(Math.random() * 20000)), // the Go server's SSH screen (4.1.0)
   ADMIN_USER: "boss",
   CANONICAL_HOST: "",
+  SHUTDOWN_NOTICE_SECONDS: "0",
 };
 let proc: ReturnType<typeof Bun.spawn>;
 let log = "";

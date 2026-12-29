@@ -43,6 +43,7 @@ type config struct {
 	CanonicalHost, MetricsToken, PublicURL   string
 	SSHPort                                  int
 	SSHPublicPort                            int  // the port people connect to (e.g. 22 when Tailscale maps it); shown on /keys
+	ShutdownNoticeSeconds                    int  // on SIGTERM: post a notice in general, keep serving this long, then exit (0 = exit at once)
 	SSHProxyProtocol                         bool // a proxy in front (tailscale serve --proxy-protocol=2) sends each client's real address
 }
 
@@ -73,25 +74,26 @@ func envInt(k string, def int) int {
 
 func loadConfig() {
 	cfg = config{
-		DBPath:               envStr("DB_PATH", "/var/sidechat/sidechat.db"),
-		FilesDir:             envStr("FILES_DIR", "/var/sidechat/files"),
-		ArchiveDir:           envStr("ARCHIVE_DIR", "/var/sidechat/archives"),
-		InstallDir:           envStr("INSTALL_DIR", appDir+"/install"),
-		Port:                 envInt("PORT", 3000),
-		HTTPRedirectPort:     envInt("HTTP_REDIRECT_PORT", 80),
-		AdminUser:            envStr("ADMIN_USER", "admin"),
-		AdminPasswordHash:    envStr("ADMIN_PASSWORD_HASH", ""),
-		SessionTTLHours:      envInt("SESSION_TTL_HOURS", 24),
-		MCPSessionTTLHours:   envInt("MCP_SESSION_TTL_HOURS", 720),
-		MCPSessionMaxHours:   envInt("MCP_SESSION_MAX_HOURS", 4320),
-		NonceTTLSeconds:      envInt("NONCE_TTL_SECONDS", 60),
-		AdminSessionTTLHours: envInt("ADMIN_SESSION_TTL_HOURS", 8),
-		CanonicalHost:        envStr("CANONICAL_HOST", ""),
-		MetricsToken:         envStr("METRICS_TOKEN", ""),
-		PublicURL:            strings.TrimSpace(envStr("PUBLIC_URL", "")),
-		SSHPort:              envInt("SSH_PORT", 2222),
-		SSHPublicPort:        envInt("SSH_PUBLIC_PORT", envInt("SSH_PORT", 2222)),
-		SSHProxyProtocol:     envStr("SSH_PROXY_PROTOCOL", "") == "1",
+		DBPath:                envStr("DB_PATH", "/var/sidechat/sidechat.db"),
+		FilesDir:              envStr("FILES_DIR", "/var/sidechat/files"),
+		ArchiveDir:            envStr("ARCHIVE_DIR", "/var/sidechat/archives"),
+		InstallDir:            envStr("INSTALL_DIR", appDir+"/install"),
+		Port:                  envInt("PORT", 3000),
+		HTTPRedirectPort:      envInt("HTTP_REDIRECT_PORT", 80),
+		AdminUser:             envStr("ADMIN_USER", "admin"),
+		AdminPasswordHash:     envStr("ADMIN_PASSWORD_HASH", ""),
+		SessionTTLHours:       envInt("SESSION_TTL_HOURS", 24),
+		MCPSessionTTLHours:    envInt("MCP_SESSION_TTL_HOURS", 720),
+		MCPSessionMaxHours:    envInt("MCP_SESSION_MAX_HOURS", 4320),
+		NonceTTLSeconds:       envInt("NONCE_TTL_SECONDS", 60),
+		AdminSessionTTLHours:  envInt("ADMIN_SESSION_TTL_HOURS", 8),
+		CanonicalHost:         envStr("CANONICAL_HOST", ""),
+		MetricsToken:          envStr("METRICS_TOKEN", ""),
+		PublicURL:             strings.TrimSpace(envStr("PUBLIC_URL", "")),
+		SSHPort:               envInt("SSH_PORT", 2222),
+		SSHPublicPort:         envInt("SSH_PUBLIC_PORT", envInt("SSH_PORT", 2222)),
+		SSHProxyProtocol:      envStr("SSH_PROXY_PROTOCOL", "") == "1",
+		ShutdownNoticeSeconds: envInt("SHUTDOWN_NOTICE_SECONDS", 10),
 	}
 }
 
@@ -221,10 +223,23 @@ func main() {
 	}
 	stopSSH := startSSH()
 
-	// SIGTERM/SIGINT exit 0, as server.ts does, after telling SSH sessions.
-	sig := make(chan os.Signal, 1)
+	// SIGTERM/SIGINT: post a notice in general and keep serving for
+	// ShutdownNoticeSeconds so everyone sees it, then tell SSH sessions and
+	// exit 0. A second signal skips the wait.
+	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	go func() { <-sig; stopSSH(); os.Exit(0) }()
+	go func() {
+		<-sig
+		if n := cfg.ShutdownNoticeSeconds; n > 0 {
+			postSystemNotice(fmt.Sprintf("System going down for restart in %d seconds.", n))
+			select {
+			case <-sig:
+			case <-time.After(time.Duration(n) * time.Second):
+			}
+		}
+		stopSSH()
+		os.Exit(0)
+	}()
 
 	// No WriteTimeout or IdleTimeout: SSE streams stay open (Bun idleTimeout: 0).
 	srv := &http.Server{Handler: newHandler(), ReadHeaderTimeout: 30 * time.Second}

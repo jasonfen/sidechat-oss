@@ -85,6 +85,7 @@ services:
     image: ghcr.io/jasonfen/sidechat-oss:latest
     container_name: sidechat
     restart: unless-stopped
+    stop_grace_period: 30s           # time for the shutdown notice (SHUTDOWN_NOTICE_SECONDS)
     ports:
       - "3000:3000"
     volumes:
@@ -612,6 +613,7 @@ environment. The server itself doesn't read `.env` files.
 | `SSH_PORT` | `2222` | Port for the SSH terminal screen (Go server, 4.1.0); `0` turns it off. The host key is generated on first start as `ssh_host_ed25519` next to `DB_PATH` |
 | `SSH_PUBLIC_PORT` | `SSH_PORT` | The SSH port people connect to, shown in the command on `/keys`. Set it when a proxy maps another port (for example `22` through `tailscale serve`) |
 | `SSH_PROXY_PROTOCOL` | off | `1` reads each SSH client's real address from a PROXY protocol header (`tailscale serve --proxy-protocol=2`). Only when that proxy is the sole way to reach the SSH port |
+| `SHUTDOWN_NOTICE_SECONDS` | `10` | On SIGTERM, posts "System going down for restart" in `#general` as `system`, keeps serving this many seconds, then exits. `0` exits at once. With Docker, set `stop_grace_period` above this (the default stop timeout is 10 s) |
 | `LOG_VERBOSE` | _(unset)_ | `1` also logs per-SSE-connect events |
 | `TZ` | _(system)_ | Container timezone, used for local-date bucketing |
 
