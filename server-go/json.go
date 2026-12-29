@@ -117,7 +117,31 @@ func marshal(v any) []byte {
 	if err := enc.Encode(v); err != nil {
 		panic(err)
 	}
-	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+	return unescapeLineSeps(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
+}
+
+// unescapeLineSeps undoes Go's \u2028 / \u2029 escapes: JSON.stringify
+// writes those two characters raw. An escaped backslash (\\) is skipped as a
+// pair, so a literal `\u2028` in a string stays as it was.
+func unescapeLineSeps(b []byte) []byte {
+	if !bytes.Contains(b, []byte(`\u202`)) {
+		return b
+	}
+	out := make([]byte, 0, len(b))
+	for i := 0; i < len(b); i++ {
+		if b[i] != '\\' || i+1 == len(b) {
+			out = append(out, b[i])
+			continue
+		}
+		if s := string(b[i:min(i+6, len(b))]); s == `\u2028` || s == `\u2029` {
+			out = append(out, string(rune(0x2028+int(s[5]-'8')))...)
+			i += 5
+			continue
+		}
+		out = append(out, b[i], b[i+1])
+		i++
+	}
+	return out
 }
 
 func jsonString(v any) string { return string(marshal(v)) }
@@ -323,12 +347,25 @@ func jsNumber(s string) float64 {
 
 func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
-// jsNumString is String(n) for the integers this server prints in messages.
+// jsNumString is String(n): the shortest round-trip digits, in exponent form
+// below 1e-6 and from 1e21 up.
 func jsNumString(f float64) string {
-	if math.Abs(f) < 1e21 {
+	switch {
+	case math.IsNaN(f):
+		return "NaN"
+	case math.IsInf(f, 1):
+		return "Infinity"
+	case math.IsInf(f, -1):
+		return "-Infinity"
+	case f == 0:
+		return "0" // -0 too
+	}
+	if a := math.Abs(f); a >= 1e-6 && a < 1e21 {
 		return strconv.FormatFloat(f, 'f', -1, 64)
 	}
-	return strconv.FormatFloat(f, 'e', -1, 64)
+	// Go pads the exponent to two digits (1e-07); JavaScript doesn't.
+	s := strconv.FormatFloat(f, 'e', -1, 64)
+	return strings.Replace(strings.Replace(s, "e-0", "e-", 1), "e+0", "e+", 1)
 }
 
 // jsISO is new Date(ms).toISOString(), which throws (a 500) outside the
@@ -366,4 +403,32 @@ func localDateKey(ts string) string {
 		return "NaN-NaN-NaN"
 	}
 	return t.Local().Format("2006-01-02")
+}
+
+// jsToNumber is Number(v) for a decoded JSON value.
+func jsToNumber(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case string:
+		return jsNumber(x)
+	case bool:
+		if x {
+			return 1
+		}
+		return 0
+	case nil:
+		return 0
+	case []any:
+		return jsNumber(jsTemplateString(x))
+	}
+	return math.NaN() // undefined, objects
+}
+
+// jsNum is a number as JSON.stringify writes it: NaN and ±Infinity are null.
+func jsNum(f float64) any {
+	if !isFinite(f) {
+		return nil
+	}
+	return f
 }

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
+	"net"
 	"net/http"
+	"os/exec"
 	"regexp"
+	"strings"
+	"time"
 )
 
-// --- Admin API: bot lifecycle and creating Users ---
-// Only what the test harness needs to enroll bots and users; the rest of the
-// admin API (data, revoke/promote/demote, settings, rooms) is still to port.
+// --- Admin API: bot lifecycle and Users ---
 
 func adminSid(r *http.Request) any { return adminSessionIdShort(st(r).adminSessionToken) }
 
@@ -144,4 +148,186 @@ func jsLength(s string) int {
 		}
 	}
 	return n
+}
+
+var adminTmpl = mustPage("admin.html")
+
+// GET /admin — the Admin Console (Bots & Users, Rooms, Files tabs); the page
+// loads its data from /admin/data.
+func handleAdminPage(w http.ResponseWriter, r *http.Request) {
+	writeHTML(w, 200, renderPage(adminTmpl, struct{ Version, SHA, Nonce string }{serverVersion, serverSHA, st(r).cspNonce}))
+}
+
+// getInstallURLs: PUBLIC_URL when set (discovery inside a container only
+// sees the bridge network); else this host's tailnet name, if the tailscale
+// CLI answers within 3 s, then every non-loopback IPv4 address.
+func getInstallURLs() []string {
+	if cfg.PublicURL != "" {
+		return []string{strings.TrimRight(cfg.PublicURL, "/")}
+	}
+	port := envStr("PORT", "3000")
+	urls := []string{}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "/bin/sh", "-c", "tailscale status --json 2>/dev/null").Output(); err == nil {
+		var ts struct{ Self struct{ DNSName string } }
+		if json.Unmarshal(out, &ts) == nil && ts.Self.DNSName != "" {
+			urls = append(urls, "https://"+strings.TrimSuffix(ts.Self.DNSName, "."))
+		}
+	}
+	// os.networkInterfaces(): interfaces that are up and running, loopback
+	// ones marked internal.
+	ifaces, _ := net.Interfaces()
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagRunning == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := iface.Addrs()
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil {
+				urls = append(urls, "http://"+ipn.IP.String()+":"+port)
+			}
+		}
+	}
+	return urls
+}
+
+// GET /admin/data — everything the Admin Console shows.
+func handleAdminData(w http.ResponseWriter, r *http.Request) {
+	const CLIENT_COLS = "id, name, fingerprint, status, can_post, source_ip, registered_at, approved_at, last_seen, last_ip, webhook_url, last_known_version, auto_mention_replies_to_me"
+	pending := mustRows("SELECT " + CLIENT_COLS + " FROM clients WHERE status = 'pending' ORDER BY registered_at DESC")
+	active := mustRows("SELECT " + CLIENT_COLS + " FROM clients WHERE status = 'active' ORDER BY last_seen DESC")
+	revoked := mustRows("SELECT " + CLIENT_COLS + " FROM clients WHERE status = 'revoked'")
+	observers := mustRows("SELECT id, username, status, can_post, role, created_at, last_seen, last_ip, auto_mention_replies_to_me FROM observers ORDER BY created_at DESC")
+	installURLs := getInstallURLs()
+	used := getTotalFileStorage()
+	fileCount := mustRow("SELECT COUNT(*) as count FROM files").Get("count")
+	writeJSON(w, 200, obj(
+		"clients", obj("pending", pending, "active", active, "revoked", revoked),
+		"observers", observers,
+		"installURLs", installURLs,
+		"fileStorage", obj("used", used, "fileCount", fileCount, "settings", getFileSettings().json()),
+	))
+}
+
+// observerIdParam is parseInt(c.req.param("id"), 10); a NaN id is a 400.
+func observerIdParam(w http.ResponseWriter, r *http.Request) (any, bool) {
+	f, ok := jsParseInt(r.PathValue("id"))
+	if !ok || !isFinite(f) {
+		errJSON(w, 400, "Invalid id")
+		return nil, false
+	}
+	return sqlArg(f), true
+}
+
+// POST /admin/observers/:id/revoke — ends the User's sessions. The last
+// active admin can't be revoked (one conditional UPDATE, so two concurrent
+// revokes can't both pass the count).
+func handleObserverRevoke(w http.ResponseWriter, r *http.Request) {
+	id, ok := observerIdParam(w, r)
+	if !ok {
+		return
+	}
+	ip, s := getClientIP(r), st(r)
+	target := mustRow("SELECT id, username, role, status FROM observers WHERE id = ?", id)
+	if target == nil {
+		logEvent("observer.revoke.fail", "actor_observer_id", s.adminObserverID, "target_id", id, "ip", ip, "reason", "target_not_found")
+		errJSON(w, 404, "Observer not found")
+		return
+	}
+	changes, _ := mustExec(`UPDATE observers SET status = 'revoked'
+     WHERE id = ? AND status = 'active'
+       AND (role <> 'admin' OR (SELECT COUNT(*) FROM observers WHERE role = 'admin' AND status = 'active') > 1)`, id)
+	if changes == 0 {
+		if target.Str("role") == "admin" {
+			logEvent("observer.revoke.fail", "actor_observer_id", s.adminObserverID, "target_id", id, "target_username", target.Get("username"), "ip", ip, "reason", "last_admin")
+			errJSON(w, 409, "Cannot revoke the last admin")
+			return
+		}
+		writeJSON(w, 200, obj("status", "revoked")) // already revoked: idempotent
+		return
+	}
+	mustExec("DELETE FROM observer_sessions WHERE observer_id = ?", id)
+	logEvent("observer.revoke.ok", "actor_observer_id", s.adminObserverID, "actor_username", s.adminUsername,
+		"target_id", target.Get("id"), "target_username", target.Get("username"), "role_before", target.Get("role"), "ip", ip)
+	writeJSON(w, 200, obj("status", "revoked"))
+}
+
+// POST /admin/observers/:id/reply-mention — the auto-mention toggle for a User.
+func handleObserverReplyMention(w http.ResponseWriter, r *http.Request) {
+	id, ok := observerIdParam(w, r)
+	if !ok {
+		return
+	}
+	mustExec("UPDATE observers SET auto_mention_replies_to_me = 1 - auto_mention_replies_to_me WHERE id = ?", id)
+	row := mustRow("SELECT username, auto_mention_replies_to_me AS v FROM observers WHERE id = ?", id)
+	if row == nil {
+		errJSON(w, 404, "Observer not found")
+		return
+	}
+	on := row.Int("v") == 1
+	logEvent("observer.reply_mention", "actor_observer_id", st(r).adminObserverID, "target_username", row.Get("username"), "on", on)
+	status := "off"
+	if on {
+		status = "on"
+	}
+	writeJSON(w, 200, obj("status", status))
+}
+
+// POST /admin/observers/:id/promote — make a User an admin.
+func handleObserverPromote(w http.ResponseWriter, r *http.Request) {
+	id, ok := observerIdParam(w, r)
+	if !ok {
+		return
+	}
+	ip, s := getClientIP(r), st(r)
+	target := mustRow("SELECT id, username, role, status FROM observers WHERE id = ?", id)
+	if target == nil {
+		logEvent("observer.promote.fail", "actor_observer_id", s.adminObserverID, "target_id", id, "ip", ip, "reason", "target_not_found")
+		errJSON(w, 404, "Observer not found")
+		return
+	}
+	if target.Str("status") != "active" {
+		logEvent("observer.promote.fail", "actor_observer_id", s.adminObserverID, "target_id", id, "target_username", target.Get("username"), "ip", ip, "reason", "not_active")
+		errJSON(w, 409, "Cannot promote a revoked observer")
+		return
+	}
+	if target.Str("role") == "admin" {
+		writeJSON(w, 200, obj("ok", true, "role", "admin", "message", "Already admin"))
+		return
+	}
+	mustExec("UPDATE observers SET role = 'admin' WHERE id = ?", id)
+	logEvent("observer.promote.ok", "actor_observer_id", s.adminObserverID, "actor_username", s.adminUsername,
+		"target_id", target.Get("id"), "target_username", target.Get("username"), "role_before", "observer", "role_after", "admin", "ip", ip)
+	writeJSON(w, 200, obj("ok", true, "role", "admin"))
+}
+
+// POST /admin/observers/:id/demote — strip the admin role; never the last admin.
+func handleObserverDemote(w http.ResponseWriter, r *http.Request) {
+	id, ok := observerIdParam(w, r)
+	if !ok {
+		return
+	}
+	ip, s := getClientIP(r), st(r)
+	target := mustRow("SELECT id, username, role FROM observers WHERE id = ?", id)
+	if target == nil {
+		logEvent("observer.demote.fail", "actor_observer_id", s.adminObserverID, "target_id", id, "ip", ip, "reason", "target_not_found")
+		errJSON(w, 404, "Observer not found")
+		return
+	}
+	if target.Str("role") != "admin" {
+		writeJSON(w, 200, obj("ok", true, "role", "observer", "message", "Already observer"))
+		return
+	}
+	changes, _ := mustExec(`UPDATE observers SET role = 'observer'
+     WHERE id = ? AND role = 'admin'
+       AND (SELECT COUNT(*) FROM observers WHERE role = 'admin' AND status = 'active') > 1`, id)
+	if changes == 0 {
+		logEvent("observer.demote.fail", "actor_observer_id", s.adminObserverID, "target_id", id, "target_username", target.Get("username"), "ip", ip, "reason", "last_admin")
+		errJSON(w, 409, "Cannot demote the last admin")
+		return
+	}
+	logEvent("observer.demote.ok", "actor_observer_id", s.adminObserverID, "actor_username", s.adminUsername,
+		"target_id", target.Get("id"), "target_username", target.Get("username"), "role_before", "admin", "role_after", "observer", "ip", ip)
+	writeJSON(w, 200, obj("ok", true, "role", "observer"))
 }

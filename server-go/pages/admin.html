@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SideChat — Admin</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><g fill='rgb(255,176,0)'><ellipse cx='50' cy='15' rx='13' ry='20'/><ellipse cx='84' cy='40' rx='13' ry='20' transform='rotate(72 84 40)'/><ellipse cx='71' cy='82' rx='13' ry='20' transform='rotate(144 71 82)'/><ellipse cx='29' cy='82' rx='13' ry='20' transform='rotate(216 29 82)'/><ellipse cx='16' cy='40' rx='13' ry='20' transform='rotate(288 16 40)'/></g><circle cx='50' cy='50' r='26' fill='rgb(20,18,11)'/><path d='M34 45 h32 a3 3 0 0 1 3 3 v10 a3 3 0 0 1 -3 3 h-20 l-7 6 v-6 h-5 a3 3 0 0 1 -3 -3 v-10 a3 3 0 0 1 3 -3 z' fill='white'/></svg>">
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #0d1117;
+    color: #c9d1d9;
+    font-family: 'SF Mono', 'Cascadia Code', 'Fira Code', 'Consolas', monospace;
+    font-size: 14px;
+  }
+  #header {
+    padding: 12px 16px;
+    border-bottom: 1px solid #21262d;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  #header h1 { font-size: 16px; font-weight: 600; color: #e6edf3; display: flex; align-items: baseline; gap: 8px; }
+  #header h1 .version { font-size: 11px; font-weight: 400; color: #6e7681; letter-spacing: 0.3px; cursor: help; }
+  #header .nav { display: flex; gap: 12px; align-items: center; }
+  #header .nav a { color: #58a6ff; text-decoration: none; font-size: 13px; }
+  #header .nav a:hover { text-decoration: underline; }
+  .btn-logout { background: none; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; padding: 4px 12px; font-family: inherit; font-size: 12px; cursor: pointer; }
+  .btn-logout:hover { border-color: #8b949e; }
+  .container { max-width: 960px; margin: 0 auto; padding: 24px 16px; }
+  .section { margin-bottom: 32px; }
+  .section h2 { font-size: 14px; font-weight: 600; color: #e6edf3; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .section h2 .count { color: #484f58; font-weight: 400; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; padding: 8px 12px; border-bottom: 1px solid #21262d; color: #484f58; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600; }
+  td { padding: 8px 12px; border-bottom: 1px solid #161b22; font-size: 13px; vertical-align: middle; }
+  tr:hover td { background: #161b22; }
+  .fp { color: #8b949e; font-size: 12px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; }
+  .badge.active { background: #0d4429; color: #3fb950; }
+  .badge.pending { background: #3d2e00; color: #d29922; }
+  .badge.revoked { background: #3d1a1a; color: #f85149; }
+  .badge.role-admin { background: #1f2d4a; color: #79c0ff; }
+  .badge.role-observer { background: #21262d; color: #8b949e; }
+  .btn { padding: 4px 12px; border-radius: 6px; font-family: inherit; font-size: 12px; cursor: pointer; border: 1px solid; }
+  .btn-approve { background: #238636; border-color: #2ea043; color: #fff; }
+  .btn-approve:hover { background: #2ea043; }
+  .btn-reject { background: none; border-color: #30363d; color: #c9d1d9; }
+  .btn-reject:hover { border-color: #8b949e; }
+  .btn-revoke { background: none; border-color: #da3633; color: #f85149; }
+  .btn-revoke:hover { background: #3d1a1a; }
+  .create-form { border: 1px solid #21262d; border-radius: 8px; padding: 16px; margin-bottom: 16px; display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+  .create-form .field { display: flex; flex-direction: column; gap: 4px; }
+  .create-form label { color: #8b949e; font-size: 11px; text-transform: uppercase; letter-spacing: 0.3px; }
+  .create-form input { padding: 6px 10px; background: #010409; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; font-family: inherit; font-size: 13px; outline: none; width: 160px; }
+  .create-form input:focus, .create-form select:focus { border-color: #58a6ff; }
+  .create-form select { padding: 6px 10px; background: #010409; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; font-family: inherit; font-size: 13px; outline: none; }
+  .btn-create { background: #238636; border: 1px solid #2ea043; border-radius: 6px; color: #fff; padding: 6px 16px; font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn-create:hover { background: #2ea043; }
+  .toast { position: fixed; bottom: 16px; right: 16px; background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 10px 16px; font-size: 13px; display: none; z-index: 100; }
+  .toast.error { border-color: #da3633; color: #f85149; }
+  .toast.ok { border-color: #2ea043; color: #3fb950; }
+  #og-mascot { position: fixed; bottom: 8px; right: 10px; font-size: 18px; opacity: 0.15; cursor: pointer; user-select: none; transition: opacity 0.3s; }
+  #og-mascot:hover { opacity: 0.85; }
+  .dim { color: #484f58; }
+  .empty { color: #484f58; padding: 16px 12px; font-style: italic; }
+  .install-cmd { background: #010409; border: 1px solid #21262d; border-radius: 6px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .install-cmd code { color: #79c0ff; font-size: 13px; word-break: break-all; flex: 1; }
+  .install-cmd .label { color: #484f58; font-size: 11px; text-transform: uppercase; letter-spacing: 0.3px; min-width: 70px; }
+  .btn-copy { background: none; border: 1px solid #30363d; border-radius: 4px; color: #8b949e; padding: 3px 8px; font-family: inherit; font-size: 11px; cursor: pointer; white-space: nowrap; }
+  .btn-copy:hover { border-color: #58a6ff; color: #58a6ff; }
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid #21262d; margin-bottom: 24px; }
+  .tabs button { background: none; border: none; border-bottom: 2px solid transparent; color: #8b949e; padding: 8px 14px; font-family: inherit; font-size: 13px; cursor: pointer; margin-bottom: -1px; }
+  .tabs button:hover { color: #c9d1d9; }
+  .tabs button[aria-selected="true"] { color: #e6edf3; border-bottom-color: #f78166; }
+  .tab-panel[hidden] { display: none; }
+</style>
+</head>
+<body>
+<div id="header">
+  <h1>SideChat Admin <span class="version" title="build {{.SHA}}">v{{.Version}}</span></h1>
+  <div class="nav">
+    <a href="/admin/bot-health">Bot Health</a>
+    <a href="/">Chat</a>
+    <button class="btn-logout">Logout</button>
+  </div>
+</div>
+<div class="container">
+  <div class="tabs" role="tablist">
+    <button role="tab" data-tab="people" aria-selected="true">Bots &amp; Users</button>
+    <button role="tab" data-tab="rooms" aria-selected="false">Rooms</button>
+    <button role="tab" data-tab="files" aria-selected="false">File Storage</button>
+  </div>
+  <div class="tab-panel" id="tab-people" role="tabpanel">
+  <div class="section" id="sec-pending"><h2>Pending Bots <span class="count" id="pending-count"></span></h2><div id="pending-body"></div></div>
+  <div class="section" id="sec-active"><h2>Active Bots <span class="count" id="active-count"></span></h2><div id="active-body"></div></div>
+  <div class="section" id="sec-observers">
+    <h2>Users <span class="count" id="obs-count"></span></h2>
+    <div class="create-form" id="create-obs-form">
+      <div class="field"><label>Username</label><input id="obs-user" type="text" /></div>
+      <div class="field"><label>Password</label><input id="obs-pass" type="password" /></div>
+      <div class="field"><label>Confirm</label><input id="obs-confirm" type="password" /></div>
+      <div class="field"><label>Can Post</label><select id="obs-can-post"><option value="true" selected>Yes</option><option value="false">No</option></select></div>
+      <button class="btn-create" id="obs-create-btn">Create User</button>
+    </div>
+    <div id="obs-body"></div>
+  </div>
+  <div class="section" id="sec-install">
+    <h2>Bot Install</h2>
+    <div id="install-body" class="empty">Loading...</div>
+  </div>
+  </div>
+  <div class="tab-panel" id="tab-rooms" role="tabpanel" hidden>
+  <div class="section" id="sec-rooms">
+    <h2>Rooms <span class="count" id="rooms-count"></span></h2>
+    <div class="create-form" id="create-room-form">
+      <div class="field"><label>Slug</label><input id="room-slug" type="text" placeholder="ops" /></div>
+      <div class="field"><label>Name</label><input id="room-name" type="text" /></div>
+      <div class="field"><label>Topic</label><input id="room-topic" type="text" /></div>
+      <button class="btn-create" id="room-create-btn">Create Room</button>
+    </div>
+    <div id="rooms-body"></div>
+  </div>
+  </div>
+  <div class="tab-panel" id="tab-files" role="tabpanel" hidden>
+  <div class="section" id="sec-files">
+    <div id="file-stats" class="empty">Loading...</div>
+    <div class="create-form" id="file-settings-form">
+      <div class="field"><label>Max File Size (MB)</label><input id="fs-max-file" type="number" min="1" style="width:100px" /></div>
+      <div class="field"><label>Per-User Quota (MB)</label><input id="fs-max-user" type="number" min="1" style="width:100px" /></div>
+      <div class="field"><label>Global Quota (MB)</label><input id="fs-max-total" type="number" min="1" style="width:100px" /></div>
+      <button class="btn-create" id="fs-save-btn">Save</button>
+    </div>
+  </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+<script nonce="{{.Nonce}}">
+(function() {
+  function showTab(name) {
+    if (!document.getElementById('tab-' + name)) name = 'people';
+    document.querySelectorAll('.tabs button').forEach(function(b) { b.setAttribute('aria-selected', String(b.dataset.tab === name)); });
+    document.querySelectorAll('.tab-panel').forEach(function(p) { p.hidden = p.id !== 'tab-' + name; });
+  }
+  document.querySelectorAll('.tabs button').forEach(function(b) {
+    b.addEventListener('click', function() { history.replaceState(null, '', '#' + b.dataset.tab); showTab(b.dataset.tab); });
+  });
+  showTab(location.hash.slice(1));
+  var SERVER_VERSION_FOR_UI = '{{.Version}}';
+  var SERVER_SHA_FOR_UI = '{{.SHA}}';
+  function relTime(iso) {
+    if (!iso) return '<span class="dim">never</span>';
+    var d = new Date(iso);
+    var diff = (Date.now() - d.getTime()) / 1000;
+    if (diff < 60) return Math.floor(diff) + 's ago';
+    if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
+    if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
+    return Math.floor(diff / 86400) + 'd ago';
+  }
+  function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+  function toast(msg, type) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'toast ' + (type || 'ok');
+    t.style.display = 'block';
+    setTimeout(function() { t.style.display = 'none'; }, 3000);
+  }
+  function adminAction(url, cb) {
+    fetch(url, { method: 'POST', credentials: 'same-origin' })
+      .then(function(r) { if (r.redirected) { window.location.href = r.url; return; } return r.json(); })
+      .then(function(d) { if (d) { toast(JSON.stringify(d)); if (cb) cb(); } })
+      .catch(function(e) { toast(e.message, 'error'); });
+  }
+
+  function renderPending(clients) {
+    document.getElementById('pending-count').textContent = '(' + clients.length + ')';
+    if (!clients.length) { document.getElementById('pending-body').innerHTML = '<div class="empty">No pending bots</div>'; return; }
+    var html = '<table><tr><th>Name</th><th>Fingerprint</th><th>Source IP</th><th>Registered</th><th>Actions</th></tr>';
+    clients.forEach(function(c) {
+      html += '<tr><td>' + esc(c.name) + '</td><td class="fp">' + esc(c.fingerprint.slice(0,16)) + '&hellip;</td><td>' + esc(c.source_ip || '') + '</td><td>' + relTime(c.registered_at) + '</td>';
+      html += '<td><button class="btn btn-approve" data-admin-action="approve" data-fingerprint="' + esc(c.fingerprint) + '">Approve</button> ';
+      html += '<button class="btn btn-reject" data-admin-action="reject" data-fingerprint="' + esc(c.fingerprint) + '">Reject</button></td></tr>';
+    });
+    html += '</table>';
+    document.getElementById('pending-body').innerHTML = html;
+  }
+
+  function renderActive(clients) {
+    document.getElementById('active-count').textContent = '(' + clients.length + ')';
+    if (!clients.length) { document.getElementById('active-body').innerHTML = '<div class="empty">No active bots</div>'; return; }
+    var html = '<table><tr><th>Name</th><th>Fingerprint</th><th>Can Post</th><th>Last Seen</th><th>Last IP</th><th>Webhook</th><th>Version</th><th title="A reply to their message counts as a mention of them">Reply = mention</th><th>Actions</th></tr>';
+    clients.forEach(function(c) {
+      var ver = c.last_known_version || '';
+      var verBadge = '';
+      if (ver) {
+        var match = SERVER_VERSION_FOR_UI && ver === SERVER_VERSION_FOR_UI;
+        var tip = 'client: ' + ver + ' / server: ' + SERVER_VERSION_FOR_UI + ' (' + SERVER_SHA_FOR_UI + ')';
+        verBadge = '<span title="' + esc(tip) + '" style="color:' + (match ? '#3fb950' : '#f85149') + ';font-size:11px;">' + (match ? '● ' : '○ ') + esc(ver) + '</span>';
+      } else {
+        verBadge = '<span style="color:#484f58;font-style:italic;font-size:11px;">unknown</span>';
+      }
+      html += '<tr><td>' + esc(c.name) + '</td><td class="fp">' + esc(c.fingerprint.slice(0,16)) + '&hellip;</td><td>' + (c.can_post ? 'yes' : 'no') + '</td><td>' + relTime(c.last_seen) + '</td><td>' + esc(c.last_ip || '') + '</td>';
+      html += '<td>' + (c.webhook_url ? '<span class="fp" title="' + esc(c.webhook_url) + '">webhook</span> ' : '') + '</td>';
+      html += '<td>' + verBadge + '</td>';
+      html += '<td>' + replyMentionBtn(c.auto_mention_replies_to_me, 'reply-mention', 'data-fingerprint="' + esc(c.fingerprint) + '"') + '</td>';
+      html += '<td><button class="btn btn-revoke" data-admin-action="revoke" data-fingerprint="' + esc(c.fingerprint) + '">Revoke</button>';
+      if (c.webhook_url) html += ' <button class="btn" data-admin-action="clear-webhook" data-fingerprint="' + esc(c.fingerprint) + '">Clear Webhook</button>';
+      html += '</td></tr>';
+    });
+    html += '</table>';
+    document.getElementById('active-body').innerHTML = html;
+  }
+
+  // On/off toggle for "a reply to my message mentions me" (default on).
+  function replyMentionBtn(v, action, idAttr) {
+    var on = v !== 0;
+    return '<button class="btn" title="Click to turn ' + (on ? 'off' : 'on') + '" data-admin-action="' + action + '" ' + idAttr + '>' + (on ? 'on' : 'off') + '</button>';
+  }
+
+  function renderObservers(observers) {
+    document.getElementById('obs-count').textContent = '(' + observers.length + ')';
+    if (!observers.length) { document.getElementById('obs-body').innerHTML = '<div class="empty">No users</div>'; return; }
+    var html = '<table><tr><th>Username</th><th>Role</th><th>Status</th><th>Can Post</th><th>Last Seen</th><th>Last IP</th><th title="A reply to their message counts as a mention of them">Reply = mention</th><th>Actions</th></tr>';
+    observers.forEach(function(o) {
+      var statusBadge = '<span class="badge ' + o.status + '">' + o.status + '</span>';
+      var role = o.role || 'observer';
+      var roleBadge = '<span class="badge ' + (role === 'admin' ? 'role-admin' : 'role-observer') + '">' + (role === 'observer' ? 'user' : role) + '</span>';
+      html += '<tr><td>' + esc(o.username) + '</td><td>' + roleBadge + '</td><td>' + statusBadge + '</td><td>' + (o.can_post ? 'yes' : 'no') + '</td><td>' + relTime(o.last_seen) + '</td><td>' + esc(o.last_ip || '') + '</td>';
+      html += '<td>' + replyMentionBtn(o.auto_mention_replies_to_me, 'observer-reply-mention', 'data-observer-id="' + esc(String(o.id)) + '"') + '</td>';
+      if (o.status === 'active') {
+        var actions = '';
+        if (role === 'admin') {
+          actions += '<button class="btn" data-admin-action="observer-demote" data-observer-id="' + esc(String(o.id)) + '">Demote</button> ';
+        } else {
+          actions += '<button class="btn" data-admin-action="observer-promote" data-observer-id="' + esc(String(o.id)) + '">Promote</button> ';
+        }
+        actions += '<button class="btn btn-revoke" data-admin-action="observer-revoke" data-observer-id="' + esc(String(o.id)) + '">Revoke</button>';
+        html += '<td>' + actions + '</td>';
+      } else {
+        html += '<td></td>';
+      }
+      html += '</tr>';
+    });
+    html += '</table>';
+    document.getElementById('obs-body').innerHTML = html;
+  }
+
+  function copyCmd(btn) {
+    var code = btn.parentNode.querySelector('code');
+    navigator.clipboard.writeText(code.textContent);
+    btn.textContent = 'Copied';
+    setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
+  }
+  window.copyCmd = copyCmd;
+
+  function renderInstall(urls) {
+    var el = document.getElementById('install-body');
+    if (!urls.length) { el.innerHTML = '<div class="empty">No network interfaces detected</div>'; return; }
+    var html = '';
+    urls.forEach(function(url) {
+      var isTS = url.indexOf('.ts.net') !== -1;
+      var label = isTS ? 'Tailscale' : url.replace('https://', '').replace('http://', '').split(':')[0];
+      var cmd = 'curl -fsSL ' + url + '/install/client.sh | bash -s -- ' + url;
+      html += '<div class="install-cmd"><span class="label">' + esc(label) + '</span><code>' + esc(cmd) + '</code><button class="btn-copy">Copy</button></div>';
+    });
+    el.innerHTML = html;
+  }
+
+  function fmtBytes(n) {
+    if (n < 1024) return n + ' B';
+    if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+    if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+    return (n / 1073741824).toFixed(1) + ' GB';
+  }
+
+  function renderFileStorage(fs) {
+    var s = fs.settings;
+    var pct = s.max_total_storage > 0 ? ((fs.used / s.max_total_storage) * 100).toFixed(1) : 0;
+    document.getElementById('file-stats').innerHTML =
+      '<div style="margin-bottom:12px">' + fmtBytes(fs.used) + ' used / ' + fmtBytes(s.max_total_storage) + ' global (' + pct + '%) — ' + fs.fileCount + ' file(s)</div>';
+    document.getElementById('fs-max-file').value = Math.round(s.max_file_size / 1048576);
+    document.getElementById('fs-max-user').value = Math.round(s.max_user_storage / 1048576);
+    document.getElementById('fs-max-total').value = Math.round(s.max_total_storage / 1048576);
+  }
+
+  function refresh() {
+    fetch('/admin/data', { credentials: 'same-origin' })
+      .then(function(r) {
+        if (r.redirected) { window.location.href = r.url; return null; }
+        if (!r.ok) { window.location.href = '/admin/login'; return null; }
+        return r.json();
+      })
+      .then(function(data) {
+        if (!data) return;
+        renderPending(data.clients.pending);
+        renderActive(data.clients.active);
+        renderObservers(data.observers);
+        principals = data.clients.active.map(function(c) { return c.name; })
+          .concat(data.observers.filter(function(o) { return o.status === 'active'; }).map(function(o) { return o.username; }));
+        loadRooms();
+        renderInstall(data.installURLs || []);
+        if (data.fileStorage) renderFileStorage(data.fileStorage);
+      })
+      .catch(function(e) { toast(e.message, 'error'); });
+  }
+  // --- Rooms (2.9.0) ---
+  var principals = [];
+  function roomApi(method, url, body) {
+    return fetch(url, {
+      method: method,
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function(r) {
+      return r.json().then(function(d) { if (!r.ok) throw new Error(d.error || 'Failed'); return d; });
+    });
+  }
+  function roomDo(p) { p.then(loadRooms).catch(function(e) { toast(e.message, 'error'); }); }
+  function loadRooms() {
+    fetch('/admin/rooms', { credentials: 'same-origin' })
+      .then(function(r) { return r.json(); })
+      .then(function(d) { renderRooms(d.rooms || []); })
+      .catch(function(e) { toast(e.message, 'error'); });
+  }
+  function renderRooms(rooms) {
+    var plain = rooms.filter(function(r) { return r.kind === 'room'; });
+    var dms = rooms.filter(function(r) { return r.kind === 'dm'; });
+    document.getElementById('rooms-count').textContent = '(' + plain.length + ' rooms, ' + dms.length + ' DMs)';
+    var html = '';
+    plain.forEach(function(r) {
+      var rid = esc(String(r.id));
+      html += '<div class="room-card" style="border:1px solid #21262d;border-radius:6px;padding:10px;margin:8px 0;">';
+      html += '<div><b>' + esc(r.name) + '</b> <span class="dim">#' + esc(r.slug) + ' &middot; ' + r.message_count + ' messages</span>';
+      if (r.archived) html += ' <span style="color:#f85149;">archived</span>';
+      html += ' <button class="btn" data-room-action="rename" data-room-id="' + rid + '">Rename</button>';
+      html += ' <button class="btn" data-room-action="topic" data-room-id="' + rid + '">Topic</button>';
+      if (r.id !== 1) html += ' <button class="btn" data-room-action="' + (r.archived ? 'unarchive' : 'archive') + '" data-room-id="' + rid + '">' + (r.archived ? 'Unarchive' : 'Archive') + '</button>';
+      html += '</div>';
+      if (r.topic) html += '<div class="dim" style="margin:4px 0;">' + esc(r.topic) + '</div>';
+      html += '<table><tr><th>Member</th><th>Role</th><th></th></tr>';
+      r.members.forEach(function(m) {
+        var u = esc(m.username);
+        html += '<tr><td>' + u + '</td><td><select data-room-role="1" data-room-id="' + rid + '" data-username="' + u + '">';
+        html += '<option value="member"' + (m.role === 'member' ? ' selected' : '') + '>member (read and post)</option>';
+        html += '<option value="reader"' + (m.role === 'reader' ? ' selected' : '') + '>reader (read only)</option></select></td>';
+        html += '<td><button class="btn btn-revoke" data-room-action="remove" data-room-id="' + rid + '" data-username="' + u + '">Remove</button></td></tr>';
+      });
+      html += '</table>';
+      var outside = principals.filter(function(p) { return !r.members.some(function(m) { return m.username === p; }); });
+      if (outside.length) {
+        html += '<div style="margin-top:6px;"><select id="room-add-user-' + rid + '">';
+        outside.forEach(function(p) { html += '<option value="' + esc(p) + '">' + esc(p) + '</option>'; });
+        html += '</select> <select id="room-add-role-' + rid + '"><option value="member">member</option><option value="reader">reader</option></select>';
+        html += ' <button class="btn" data-room-action="add" data-room-id="' + rid + '">Add</button></div>';
+      }
+      html += '</div>';
+    });
+    if (dms.length) {
+      html += '<h3 style="margin-top:12px;">Direct messages</h3><table><tr><th>Between</th><th>Messages</th></tr>';
+      dms.forEach(function(r) {
+        html += '<tr><td>' + esc(r.members.map(function(m) { return m.username; }).join(' and ')) + '</td><td>' + r.message_count + '</td></tr>';
+      });
+      html += '</table>';
+    }
+    document.getElementById('rooms-body').innerHTML = html || '<div class="empty">No rooms</div>';
+  }
+  function roomClick(t) {
+    var act = t.getAttribute('data-room-action');
+    var id = t.getAttribute('data-room-id');
+    var base = '/admin/rooms/' + encodeURIComponent(id);
+    if (act === 'rename') {
+      var name = window.prompt('New room name');
+      if (name) roomDo(roomApi('PATCH', base, { name: name }));
+    } else if (act === 'topic') {
+      var topic = window.prompt('Room topic (empty to clear)');
+      if (topic !== null) roomDo(roomApi('PATCH', base, { topic: topic || null }));
+    } else if (act === 'archive' || act === 'unarchive') {
+      roomDo(roomApi('PATCH', base, { archived: act === 'archive' }));
+    } else if (act === 'remove') {
+      var who = t.getAttribute('data-username');
+      if (window.confirm('Remove ' + who + ' from this room?')) roomDo(roomApi('DELETE', base + '/members/' + encodeURIComponent(who)));
+    } else if (act === 'add') {
+      var user = document.getElementById('room-add-user-' + id).value;
+      var role = document.getElementById('room-add-role-' + id).value;
+      roomDo(roomApi('PUT', base + '/members/' + encodeURIComponent(user), { role: role }));
+    }
+  }
+  document.addEventListener('change', function(e) {
+    var t = e.target;
+    if (!t || !t.getAttribute || !t.getAttribute('data-room-role')) return;
+    var base = '/admin/rooms/' + encodeURIComponent(t.getAttribute('data-room-id'));
+    roomDo(roomApi('PUT', base + '/members/' + encodeURIComponent(t.getAttribute('data-username')), { role: t.value }));
+  });
+  document.getElementById('room-create-btn').addEventListener('click', function() {
+    var slug = document.getElementById('room-slug').value.trim();
+    if (!slug) { toast('Slug required', 'error'); return; }
+    roomApi('POST', '/admin/rooms', {
+      slug: slug,
+      name: document.getElementById('room-name').value.trim() || undefined,
+      topic: document.getElementById('room-topic').value.trim() || undefined
+    }).then(function() {
+      toast('Room #' + slug + ' created');
+      ['room-slug', 'room-name', 'room-topic'].forEach(function(i) { document.getElementById(i).value = ''; });
+      loadRooms();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
+
+  // Delegated click handler for dynamically generated buttons (CSP-friendly:
+  // no inline onclick handlers needed). Buttons declare intent via data-*.
+  document.addEventListener('click', function(e) {
+    var t = e.target;
+    if (!t || t.nodeName !== 'BUTTON') return;
+    var action = t.getAttribute('data-admin-action');
+    if (action) {
+      var fp = t.getAttribute('data-fingerprint');
+      var oid = t.getAttribute('data-observer-id');
+      if (action.indexOf('observer-') === 0 && oid) {
+        var verb = action.slice('observer-'.length);  // revoke | promote | demote | reply-mention
+        adminAction('/admin/observers/' + encodeURIComponent(oid) + '/' + verb, refresh);
+      } else if (fp) {
+        adminAction('/admin/clients/' + encodeURIComponent(fp) + '/' + action, refresh);
+      }
+      return;
+    }
+    if (t.getAttribute('data-room-action')) { roomClick(t); return; }
+    if (t.classList.contains('btn-copy')) { copyCmd(t); return; }
+    if (t.classList.contains('btn-logout')) {
+      fetch('/admin/logout', { method: 'POST', redirect: 'follow' })
+        .then(function(r) { window.location.href = r.redirected ? r.url : '/admin/login'; });
+      return;
+    }
+  });
+
+  document.getElementById('obs-create-btn').addEventListener('click', function() {
+    var user = document.getElementById('obs-user').value.trim();
+    var pass = document.getElementById('obs-pass').value;
+    var confirm = document.getElementById('obs-confirm').value;
+    var canPost = document.getElementById('obs-can-post').value === 'true';
+    if (!user || !pass) { toast('Username and password required', 'error'); return; }
+    fetch('/admin/observers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ username: user, password: pass, confirm_password: confirm, can_post: canPost })
+    })
+    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
+    .then(function(res) {
+      if (!res.ok) { toast(res.data.error || 'Failed', 'error'); return; }
+      toast('User "' + res.data.username + '" created');
+      document.getElementById('obs-user').value = '';
+      document.getElementById('obs-pass').value = '';
+      document.getElementById('obs-confirm').value = '';
+      refresh();
+    })
+    .catch(function(e) { toast(e.message, 'error'); });
+  });
+
+  document.getElementById('fs-save-btn').addEventListener('click', function() {
+    var maxFile = parseInt(document.getElementById('fs-max-file').value) * 1048576;
+    var maxUser = parseInt(document.getElementById('fs-max-user').value) * 1048576;
+    var maxTotal = parseInt(document.getElementById('fs-max-total').value) * 1048576;
+    if (!maxFile || !maxUser || !maxTotal) { toast('All values must be positive numbers', 'error'); return; }
+    fetch('/admin/settings/files', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ max_file_size: maxFile, max_user_storage: maxUser, max_total_storage: maxTotal })
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(d) { toast('File settings saved'); refresh(); })
+    .catch(function(e) { toast(e.message, 'error'); });
+  });
+
+  refresh();
+  setInterval(refresh, 10000);
+})();
+</script>
+<div id="og-mascot" title="The true north star of the project. Everything else was just scaffolding to deliver that favicon. (click to toggle favicon)">&#x1F33D;&#x1F4A9;</div>
+<script nonce="{{.Nonce}}">
+(function(){
+  var mascot = document.getElementById('og-mascot');
+  if (!mascot) return;
+  var flowerLink = document.querySelector('link[rel="icon"]');
+  if (!flowerLink) return;
+  var flower = flowerLink.getAttribute('href');
+  var corn = "data:image/svg+xml," + encodeURIComponent(
+    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'>" +
+    "<text y='90' font-size='90'>&#x1F4A9;</text>" +
+    "<text y='50' x='30' font-size='25'>&#x1F33D;</text>" +
+    "<text y='75' x='15' font-size='20'>&#x1F33D;</text>" +
+    "<text y='65' x='50' font-size='22'>&#x1F33D;</text></svg>"
+  );
+  var showingCorn = false;
+  function setFav(href) {
+    var existing = document.querySelectorAll('link[rel="icon"], link[rel="shortcut icon"]');
+    for (var i = 0; i < existing.length; i++) existing[i].remove();
+    var link = document.createElement('link');
+    link.rel = 'icon';
+    link.type = 'image/svg+xml';
+    link.href = href;
+    document.head.appendChild(link);
+  }
+  mascot.addEventListener('click', function() {
+    showingCorn = !showingCorn;
+    setFav(showingCorn ? corn : flower);
+  });
+})();
+</script>
+</body>
+</html>

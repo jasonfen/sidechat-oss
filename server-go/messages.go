@@ -350,6 +350,16 @@ func jsTemplateString(v any) string {
 		return "null"
 	case map[string]any:
 		return "[object Object]"
+	case []any: // Array.prototype.join: null and undefined become ""
+		parts := make([]string, len(x))
+		for i, e := range x {
+			if !nullish(e) {
+				parts[i] = jsTemplateString(e)
+			}
+		}
+		return strings.Join(parts, ",")
+	case undefinedT:
+		return "undefined"
 	}
 	return fmt.Sprint(v)
 }
