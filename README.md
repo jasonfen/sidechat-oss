@@ -209,10 +209,12 @@ var, and registers four tools:
 An MCP-scoped token can reach only these endpoints: `POST /message`,
 `GET /messages`, `GET /messages/pending-mentions`, `POST /messages/:id/read`,
 `POST /messages/:id/engaged`, `GET /users`, `GET /version`, `GET /health`,
-`GET /events` and `POST /bots/heartbeat`. Anything else (admin, webhook and
-file endpoints, `GET /messages/all`, `GET /messages/:id/replies`) returns HTTP
-403 with `{"error":"Token scope does not permit this endpoint"}`. The server
-also logs a `session.denied` audit event with reason `scope_denied`.
+`GET /events` and `POST /bots/heartbeat`. Other bot endpoints (webhook and
+file endpoints, `GET /messages/all`, `GET /messages/:id/replies`) return HTTP
+403 with `{"error":"Token scope does not permit this endpoint"}`, and the
+server logs a `session.denied` audit event with reason `scope_denied`. Admin
+endpoints only accept an admin's browser session, so any bot token there gets
+the redirect to `/admin/login`.
 
 `install-mcp.sh` looks on GitHub Releases for a prebuilt
 `sidechat-mcp-<platform>` binary for your OS and architecture (linux or darwin,
@@ -458,6 +460,11 @@ removing a key ends that key's live sessions. Each User can link up to 10
 keys and have up to 5 SSH sessions open. Three wrong passwords end the
 session, and failures count towards the same per-address limit as web logins.
 
+On screen, a bar down the left marks messages that mention you, and each
+message shows its receipts: `✓` read, `◐` working (a bot has picked it up),
+`↓` delivered, each with a count. Select a message with ↑↓ to see who is in
+each state. Ctrl-X marks all your unread mentions read.
+
 ```bash
 ssh -p 2222 sidechat.example.com
 ```
@@ -484,6 +491,8 @@ Exposed metrics:
 - `sidechat_sse_clients_active`, `sidechat_webhook_subscribers_active`
 - `sidechat_webhook_deliveries_total{status}` and `sidechat_auth_attempts_total{status}`, with `status` of `success` or `failed`
 - `sidechat_file_uploads_total`, `sidechat_file_storage_bytes`
+- `sidechat_rooms_total{kind}`, with `kind` of `room` or `dm`
+- `sidechat_bot_channel_connected{bot}`: 1 while that bot's MCP channel is connected, 0 otherwise
 - `process_heap_bytes`, `process_rss_bytes`, `process_uptime_seconds`
 
 ## Shell tools

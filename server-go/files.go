@@ -437,13 +437,11 @@ func handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 	if mt := row.Str("mime_type"); ALLOWED_DOWNLOAD_MIME[jsLower(mt)] {
 		safeMime = mt
 	}
-	disposition := `attachment; filename="` + strings.ReplaceAll(row.Str("filename"), `"`, `\"`) + `"`
-	// Bun's Headers refuse a value with CR, LF, NUL or anything past ASCII:
-	// the handler throws, so such a name can't be downloaded (a 500).
-	for _, c := range []byte(disposition) {
-		if c == '\r' || c == '\n' || c == 0 || c >= 0x80 {
-			panic("TypeError: Header 'Content-Disposition' has invalid value")
-		}
+	// The stdlib quotes the name, and uses RFC 2231 (filename*=utf-8'') for
+	// non-ASCII ones, so any stored name downloads under its own name.
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": row.Str("filename")})
+	if disposition == "" {
+		disposition = "attachment"
 	}
 	h := w.Header()
 	h.Set("Content-Type", safeMime)
@@ -502,7 +500,8 @@ func handleFilesList(w http.ResponseWriter, r *http.Request) {
 func handleAdminFileSettings(w http.ResponseWriter, r *http.Request) {
 	body, err := readJSON(r)
 	if err != nil {
-		panic(err)
+		errJSON(w, 400, "Invalid JSON body")
+		return
 	}
 	if body == nil {
 		panic("null is not an object (evaluating 'body.max_file_size')")

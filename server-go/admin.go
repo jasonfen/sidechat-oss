@@ -19,14 +19,19 @@ func adminSid(r *http.Request) any { return adminSessionIdShort(st(r).adminSessi
 // check that the fingerprint exists: unknown ones still answer 200.
 func handleClientApprove(w http.ResponseWriter, r *http.Request) {
 	fp := r.PathValue("fingerprint")
-	row := mustRow("SELECT name FROM clients WHERE fingerprint = ?", fp)
+	row := mustRow("SELECT name, status FROM clients WHERE fingerprint = ?", fp)
+	if row == nil {
+		errJSON(w, 404, "Client not found")
+		return
+	}
+	if row.Str("status") != "pending" {
+		errJSON(w, 409, "Client is not pending")
+		return
+	}
 	mustExec("UPDATE clients SET status = 'active', approved_at = ? WHERE fingerprint = ? AND status = 'pending'", nowISO(), fp)
-	var name any = undefined
-	if row != nil {
-		name = row.Get("name")
-		if truthy(name) {
-			joinGeneral(row.Str("name"), st(r).adminUsername)
-		}
+	name := row.Get("name")
+	if truthy(name) {
+		joinGeneral(row.Str("name"), st(r).adminUsername)
 	}
 	logEvent("client.approved", "fingerprint", fp, "username", name, "admin_session_id", adminSid(r))
 	writeJSON(w, 200, obj("status", "approved"))
@@ -35,7 +40,10 @@ func handleClientApprove(w http.ResponseWriter, r *http.Request) {
 // POST /admin/clients/{fingerprint}/reject — deletes a pending bot.
 func handleClientReject(w http.ResponseWriter, r *http.Request) {
 	fp := r.PathValue("fingerprint")
-	mustExec("DELETE FROM clients WHERE fingerprint = ? AND status = 'pending'", fp)
+	if n, _ := mustExec("DELETE FROM clients WHERE fingerprint = ? AND status = 'pending'", fp); n == 0 {
+		errJSON(w, 404, "No pending client with that fingerprint")
+		return
+	}
 	logEvent("client.rejected", "fingerprint", fp, "admin_session_id", adminSid(r))
 	writeJSON(w, 200, obj("status", "rejected"))
 }
@@ -44,6 +52,10 @@ func handleClientReject(w http.ResponseWriter, r *http.Request) {
 func handleClientRevoke(w http.ResponseWriter, r *http.Request) {
 	fp := r.PathValue("fingerprint")
 	row := mustRow("SELECT name FROM clients WHERE fingerprint = ?", fp)
+	if row == nil {
+		errJSON(w, 404, "Client not found")
+		return
+	}
 	mustExec("UPDATE clients SET status = 'revoked' WHERE fingerprint = ?", fp)
 	mustExec("DELETE FROM sessions WHERE fingerprint = ?", fp)
 	logEvent("client.revoked", "fingerprint", fp, "username", row.Get("name"), "admin_session_id", adminSid(r))
@@ -53,7 +65,10 @@ func handleClientRevoke(w http.ResponseWriter, r *http.Request) {
 // POST /admin/clients/{fingerprint}/clear-webhook
 func handleClientClearWebhook(w http.ResponseWriter, r *http.Request) {
 	fp := r.PathValue("fingerprint")
-	mustExec("UPDATE clients SET webhook_url = NULL, webhook_secret = NULL WHERE fingerprint = ?", fp)
+	if n, _ := mustExec("UPDATE clients SET webhook_url = NULL, webhook_secret = NULL WHERE fingerprint = ?", fp); n == 0 {
+		errJSON(w, 404, "Client not found")
+		return
+	}
 	logEvent("webhook.cleared", "fingerprint", fp, "admin_session_id", adminSid(r))
 	writeJSON(w, 200, obj("status", "webhook_cleared"))
 }
@@ -84,7 +99,8 @@ var observerNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 func handleCreateObserver(w http.ResponseWriter, r *http.Request) {
 	body, err := readJSON(r)
 	if err != nil {
-		panic(err)
+		errJSON(w, 400, "Invalid JSON body")
+		return
 	}
 	if body == nil {
 		panic("null is not an object (evaluating 'body.username')")

@@ -277,7 +277,8 @@ var botNameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 func handleRegister(w http.ResponseWriter, r *http.Request) {
 	body, err := readJSON(r)
 	if err != nil {
-		panic(err)
+		errJSON(w, 400, "Invalid JSON body")
+		return
 	}
 	if body == nil {
 		panic("null is not an object (evaluating 'body.name')")

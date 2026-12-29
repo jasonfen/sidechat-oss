@@ -378,24 +378,22 @@ describe("bot auth", () => {
     expect((await json(await admin("GET", "/admin/data"))).clients.revoked.find((c: any) => c.fingerprint === b.fp).name).toBe("doomed");
   });
 
-  test("reject deletes a pending bot; lifecycle calls on unknown fingerprints still say ok", async () => {
+  test("reject deletes a pending bot; lifecycle calls on unknown fingerprints are 404", async () => {
     const b = sshKeyBot("rejected");
     expect((await register(b)).status).toBe(201);
     const rj = await admin("POST", `/admin/clients/${b.fp}/reject`);
     expect(await json(rj)).toEqual({ status: "rejected" });
     expect((await challenge(b.fp)).status).toBe(404);
-    // NOTE: approve/reject/revoke/clear-webhook don't check that the
-    // fingerprint exists (or, for approve, that it is pending): always 200.
     for (const act of ["approve", "reject", "revoke", "clear-webhook"]) {
-      expect((await admin("POST", `/admin/clients/${"f".repeat(64)}/${act}`)).status).toBe(200);
+      expect((await admin("POST", `/admin/clients/${"f".repeat(64)}/${act}`)).status).toBe(404);
     }
+    // Approving a bot that isn't pending is refused.
+    expect((await admin("POST", `/admin/clients/${botA.fp}/approve`)).status).toBe(409);
     expect((await admin("POST", `/admin/clients/${"f".repeat(64)}/reply-mention`)).status).toBe(404);
   });
 
   test("register with a non-JSON body", async () => {
-    // NOTE: /register uses c.req.json() unguarded, so a malformed body is an
-    // unhandled error (500), not 400/415 like /auth/token.
-    expect((await call("POST", "/register", JSONH, "{nope")).status).toBe(500);
+    expect((await call("POST", "/register", JSONH, "{nope")).status).toBe(400);
   });
 
   test("mcp-scope tokens: shape, allowed and refused endpoints", async () => {
@@ -435,7 +433,6 @@ describe("bot auth", () => {
     }
     // Admin routes only look at the cookie, so a bearer of any scope is just
     // unauthenticated there: a redirect, not 403.
-    // NOTE: README says admin endpoints answer an mcp token with 403.
     const adm = await call("GET", "/admin/data", H);
     expect(adm.status).toBe(302);
     expect(adm.headers.get("location")).toBe("/admin/login");
@@ -703,8 +700,7 @@ describe("messages", () => {
     expect(await json(long)).toEqual({ error: "Message too long (max 4096 chars)" });
     expect((await post(botA.token, { content: "nowhere", room: "no-such-room" })).status).toBe(404);
     expect((await post(botA.token, { content: "bad room", room: { x: 1 } })).status).toBe(400);
-    // NOTE: unguarded c.req.json(): a malformed body is a 500.
-    expect((await call("POST", "/message", bearer(botA.token), "{nope")).status).toBe(500);
+    expect((await call("POST", "/message", bearer(botA.token), "{nope")).status).toBe(400);
   });
 
   test("duplicate content from the same sender within 5s is rejected", async () => {
@@ -719,9 +715,8 @@ describe("messages", () => {
   test("mentions: active room members, case-insensitive, word boundary", async () => {
     const { id } = await postOk(botA.token, { content: "hi @BOTB and @alice, not @nobody or @botBx, me @botA" });
     const m = await msgById(botA.token, id);
-    // NOTE: the sender's own @name stays in mentions (it's only skipped when
-    // computing pending mentions and webhooks).
-    expect([...m.mentions].sort()).toEqual(["alice", "botA", "botB"]);
+    // The sender's own @name isn't a mention.
+    expect([...m.mentions].sort()).toEqual(["alice", "botB"]);
     expect(await pendingIds(botB.token)).toContain(id);
     expect(await pendingIds(botA.token)).not.toContain(id);
   });
@@ -823,9 +818,7 @@ describe("messages", () => {
     const all = await json(await call("GET", "/users", bearer(botA.token)));
     expect(keys(all)).toEqual(["users"]);
     expect(all.users).toEqual(expect.arrayContaining(["botA", "botB", "alice", "quiet", "boss"]));
-    // NOTE: ADMIN_USER is appended to the active observers, and the seeded
-    // admin is itself an active observer, so "boss" is listed twice.
-    expect(all.users.filter((u: string) => u === "boss").length).toBe(2);
+    expect(all.users.filter((u: string) => u === "boss").length).toBe(1);
     const gen = await json(await call("GET", "/users?room=general", bearer(botA.token)));
     expect(keys(gen)).toEqual(["room", "users"]);
     expect(gen.room).toBe("general");
@@ -935,7 +928,14 @@ describe("files", () => {
     expect(dl.status).toBe(200);
     expect(dl.headers.get("content-type")).toBe("text/plain");
     expect(dl.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(dl.headers.get("content-disposition")).toBe('attachment; filename="note.txt"');
+    expect(dl.headers.get("content-disposition")).toBe("attachment; filename=note.txt");
+    // A non-ASCII name downloads under its own name (RFC 2231).
+    const fd2 = new FormData();
+    fd2.append("file", new File(["bonjour"], "résumé.txt", { type: "text/plain" }));
+    const f2 = await json(await call("POST", "/files/upload", { Authorization: `Bearer ${botA.token}` }, fd2));
+    const dl2 = await call("GET", `/files/${f2.id}/download`, bearer(botA.token));
+    expect(dl2.status).toBe(200);
+    expect(dl2.headers.get("content-disposition")).toBe("attachment; filename*=utf-8''r%C3%A9sum%C3%A9.txt");
     expect(dl.headers.get("content-length")).toBe("10");
     expect(await dl.text()).toBe("hello file");
     expect((await call("GET", `/files/${f.id}/download`, bearer(botB.token))).status).toBe(404); // unattached: uploader only
@@ -1150,9 +1150,7 @@ describe("heartbeats and health", () => {
     const sha = existsSync(join(ROOT, "version.txt")) ? readFileSync(join(ROOT, "version.txt"), "utf8").trim() : "unknown";
     expect(v.sha).toBe(sha);
     const iv = await call("GET", "/install/version");
-    // NOTE: c.text() plus the header middleware loses the text/plain type;
-    // today this plain-text body goes out as application/octet-stream.
-    expect(iv.headers.get("content-type")).toBe("application/octet-stream");
+    expect(iv.headers.get("content-type")).toBe("text/plain; charset=utf-8");
     expect(await iv.text()).toBe(pkg + "\n");
     const mv = await json(await call("GET", "/install/mcp-version"));
     expect(keys(mv)).toEqual(["expected_client_build_sha", "schema_rev", "server_now", "server_version"]);

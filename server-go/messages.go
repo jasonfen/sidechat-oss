@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -179,7 +180,8 @@ var recentMessages = map[string]time.Time{} // "sender:room:content" → when
 func handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	body, err := readJSON(r)
 	if err != nil {
-		panic(err) // unguarded c.req.json(): a 500
+		errJSON(w, 400, "Invalid JSON body")
+		return
 	}
 	if body == nil {
 		panic("null is not an object (evaluating 'body.content')")
@@ -272,7 +274,8 @@ func postMessage(principal Principal, sender string, body any) (int, Row) {
 		}
 	}
 
-	mentions := parseMentions(content, roomID)
+	// The sender's own @name isn't a mention of anyone.
+	mentions := slices.DeleteFunc(parseMentions(content, roomID), func(u string) bool { return u == sender })
 	addMention := func(u string) {
 		if u == sender {
 			return
@@ -520,7 +523,10 @@ func handleUsers(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		panic(err)
 	}
-	writeJSON(w, 200, obj("users", append(names, cfg.AdminUser)))
+	if !slices.Contains(names, cfg.AdminUser) {
+		names = append(names, cfg.AdminUser)
+	}
+	writeJSON(w, 200, obj("users", names))
 }
 
 // GET /messages — ?since=<ISO> (exclusive) and/or ?until=<ISO> (inclusive);

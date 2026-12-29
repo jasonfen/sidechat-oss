@@ -18,7 +18,7 @@ func handleVersion(w http.ResponseWriter, r *http.Request) {
 // c.text() plus the header middleware loses the text/plain type, so this
 // goes out as application/octet-stream; kept for parity.
 func handleInstallVersion(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	io.WriteString(w, serverVersion+"\n")
 }
 

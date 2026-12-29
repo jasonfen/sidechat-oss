@@ -149,7 +149,7 @@ func (m *linkModel) check(username, password string) tea.Cmd {
 			return fail("bad_password", "Wrong username or password.")
 		}
 		authAttemptsTotal.Add(1)
-		status, body := linkKey(o.Get("id"), m.keyLine, nil, o.Str("username"))
+		status, body := linkKey(o.Get("id"), m.keyLine, "linked over SSH", o.Str("username"))
 		if status != 201 {
 			logEvent("ssh.link.fail", "username", o.Get("username"), "fingerprint", m.fp, "ip", ip, "reason", "link_refused")
 			return linkResult{err: body.Str("error") + ".", quit: true}

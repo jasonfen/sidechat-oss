@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -31,6 +32,10 @@ var (
 	stErr       = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
 	stUnread    = lipgloss.NewStyle().Foreground(lipgloss.Color("214")).Bold(true)
 	stBell      = lipgloss.NewStyle().Foreground(lipgloss.Color("203")).Bold(true)
+	stRead      = lipgloss.NewStyle().Foreground(lipgloss.Color("71"))
+	stWorking   = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	stBar       = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	stBox       = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("240"))
 )
 
 const tuiPage = 50 // messages per history page
@@ -51,6 +56,9 @@ type tuiMessage struct {
 	Files     []tuiFile `json:"files"`
 	ReplyToID *int64    `json:"reply_to_id"`
 	Room      string    `json:"room"`
+	ReadBy    []string  `json:"readBy"`
+	EngagedBy []string  `json:"engagedBy"`
+	Delivered []string  `json:"deliveredTo"`
 }
 
 type tuiRoom struct {
@@ -215,7 +223,7 @@ func loadMessagePage(roomID, before int64) ([]tuiMessage, bool) {
 		rows[i], rows[j] = rows[j], rows[i]
 	}
 	var out []tuiMessage
-	json.Unmarshal(marshal(dbRowsToMessages(rows)), &out)
+	json.Unmarshal(marshal(withReceipts(dbRowsToMessages(rows))), &out)
 	return out, more
 }
 
@@ -270,6 +278,68 @@ func (m *tuiModel) markAllMentionsRead() {
 }
 
 // --- Pure logic (tui_test.go) ---
+
+// addReceipt records a live receipt event on a message (once per name).
+func (msg *tuiMessage) addReceipt(kind, who string) {
+	list := map[string]*[]string{"read": &msg.ReadBy, "engaged": &msg.EngagedBy, "delivered": &msg.Delivered}[kind]
+	if list != nil && who != "" && !slices.Contains(*list, who) {
+		*list = append(*list, who)
+	}
+}
+
+// receiptStates puts each recipient in their furthest state: read, then
+// working (engaged: a bot has picked the message up), then delivered. The
+// sender's own receipts don't count.
+func receiptStates(msg tuiMessage) (read, working, delivered []string) {
+	seen := map[string]bool{msg.Sender: true}
+	take := func(names []string) (out []string) {
+		for _, n := range names {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	read = take(msg.ReadBy)
+	working = take(msg.EngagedBy)
+	delivered = take(msg.Delivered)
+	return
+}
+
+// receiptBadge: ✓ read, ◐ working, ↓ delivered, each with a count.
+func receiptBadge(msg tuiMessage) string {
+	read, working, delivered := receiptStates(msg)
+	var parts []string
+	if len(read) > 0 {
+		parts = append(parts, stRead.Render(fmt.Sprintf("✓%d", len(read))))
+	}
+	if len(working) > 0 {
+		parts = append(parts, stWorking.Render(fmt.Sprintf("◐%d", len(working))))
+	}
+	if len(delivered) > 0 {
+		parts = append(parts, stDim.Render(fmt.Sprintf("↓%d", len(delivered))))
+	}
+	return strings.Join(parts, " ")
+}
+
+// receiptDetail names who is in each state, for the selected message.
+func receiptDetail(msg tuiMessage) string {
+	read, working, delivered := receiptStates(msg)
+	out := fmt.Sprintf("#%d", msg.ID)
+	for _, s := range []struct {
+		label string
+		names []string
+	}{{"✓ read", read}, {"◐ working", working}, {"↓ delivered", delivered}} {
+		if len(s.names) > 0 {
+			out += " · " + s.label + ": " + cleanText(strings.Join(s.names, ", "))
+		}
+	}
+	if out == fmt.Sprintf("#%d", msg.ID) {
+		out += " · no receipts yet"
+	}
+	return out + " · ^R reply · Esc deselect"
+}
 
 // cleanText drops control characters (C0, DEL, C1) and bidi overrides, so a
 // message can't move the cursor, set the title or reorder the screen. Tabs
@@ -391,7 +461,7 @@ func (m *tuiModel) dims() (leftW, rightW, bodyH int) {
 	if leftW > 0 {
 		rightW = m.w - leftW - 3
 	}
-	bodyH = m.h - 3
+	bodyH = m.h - 5 // title, the 3-line compose box, footer
 	if m.replyTo != nil {
 		bodyH--
 	}
@@ -428,12 +498,20 @@ func (m *tuiModel) layout(width int) (lines []string, owner []int) {
 		for _, f := range msg.Files {
 			paras = append(paras, stDim.Render("📎 "+cleanText(f.Filename)+" ("+fmtSize(f.Size)+")"))
 		}
+		if b := receiptBadge(msg); b != "" {
+			paras[len(paras)-1] += "  " + b
+		}
+		// A bar down the left marks messages that mention me.
+		bar := " "
+		if msg.Sender != m.me && slices.Contains(msg.Mentions, m.me) {
+			bar = stBar.Render("▌")
+		}
 		for j, p := range paras {
-			for k, l := range strings.Split(ansi.Wrap(p, width-2, ""), "\n") {
+			for k, l := range strings.Split(ansi.Wrap(p, width-3, ""), "\n") {
 				if j > 0 || k > 0 {
 					l = "  " + l // continuation lines hang under the time
 				}
-				lines, owner = append(lines, l), append(owner, i)
+				lines, owner = append(lines, bar+l), append(owner, i)
 			}
 		}
 	}
@@ -596,10 +674,19 @@ func (m *tuiModel) onHub(events hubMsg) {
 			}
 			m.sel = min(m.sel, len(m.msgs)-1)
 			recount = true
-		case "read":
-			var d struct{ Reader string }
+		case "read", "engaged", "delivered":
+			var d struct {
+				ID                   int64
+				Reader, Engager, Bot string
+			}
 			json.Unmarshal([]byte(ev.data), &d)
-			recount = recount || d.Reader == m.me
+			who := d.Reader + d.Engager + d.Bot // exactly one is set
+			for i := range m.msgs {
+				if m.msgs[i].ID == d.ID {
+					m.msgs[i].addReceipt(ev.event, who)
+				}
+			}
+			recount = recount || ev.event == "read" && who == m.me
 		}
 	}
 	m.markShown()
@@ -884,11 +971,11 @@ func (m *tuiModel) View() tea.View {
 		preview := strings.ReplaceAll(cleanText(m.replyTo.Content), "\n", " ")
 		out = append(out, pad(stDim.Render(fmt.Sprintf("↳ replying to #%d %s: ", m.replyTo.ID, cleanText(m.replyTo.Sender)))+preview, m.w-12)+stDim.Render(" (esc: drop)"))
 	}
+	compose := m.input.View()
 	if why := m.readOnly(); why != "" && !m.dmMode {
-		out = append(out, pad(stDim.Render("  "+why), m.w))
-	} else {
-		out = append(out, pad(m.input.View(), m.w))
+		compose = stDim.Render(why)
 	}
+	out = append(out, strings.Split(stBox.Width(m.w).Render(compose), "\n")...)
 
 	help := "^N/^P room · ↑↓ select · ^R reply · PgUp/PgDn scroll · Tab @name · ^O DM · ^X mentions read · Esc quit"
 	if m.dmMode {
@@ -897,6 +984,9 @@ func (m *tuiModel) View() tea.View {
 		help = fmt.Sprintf("scrolled up %d lines · PgDn newer · ", m.scroll) + help
 	}
 	foot := stDim.Render(help)
+	if m.sel >= 0 && m.sel < len(m.msgs) && !m.dmMode {
+		foot = stDim.Render(receiptDetail(m.msgs[m.sel]))
+	}
 	if m.status != "" {
 		foot = stErr.Render(m.status)
 	}
