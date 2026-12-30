@@ -2,7 +2,7 @@
 // pushed, and reconcile/reminder behaviour. Run: bun test (from mcp/)
 
 import { describe, it, expect } from "bun:test";
-import { channelEnabled, createChannel, mentionsMe, sseParser } from "../src/channel.ts";
+import { channelEnabled, configValue, createChannel, mentionsMe, roomMatcher, sseParser } from "../src/channel.ts";
 
 describe("channelEnabled", () => {
   it("needs a channel flag naming this server", () => {
@@ -109,5 +109,41 @@ describe("createChannel", () => {
     await ch.onEvent("message", JSON.stringify(old));
     await ch.onEvent("message", "not json");
     expect(pushes).toEqual([]);
+  });
+});
+
+describe("rooms and listen (4.5.0)", () => {
+  it("roomMatcher handles *, dm, @name, slugs and exclusions", () => {
+    const m = roomMatcher("*,-tsp,-@ray", true);
+    expect([m("general"), m("tsp"), m("dm:jason:ray"), m("dm:ansi:jason"), m(undefined)]).toEqual([true, false, false, true, true]);
+    const only = roomMatcher("tsp, dm", true);
+    expect([only("general"), only("TSP"), only("dm:a:b")]).toEqual([false, true, true]);
+    expect(roomMatcher("", true)("x")).toBe(true);
+    expect(roomMatcher(undefined, false)("x")).toBe(false);
+  });
+
+  it("configValue reads the last KEY= line and strips quotes", () => {
+    expect(configValue('BOT_NAME=a\nROOMS="tsp,dm"\nROOMS=general\n', "ROOMS")).toBe("general");
+    expect(configValue("BOT_NAME=a\n", "LISTEN")).toBeUndefined();
+  });
+
+  it("pushes mentions only from its rooms, and every message from listen rooms", async () => {
+    const pushes: Array<Record<string, string>> = [];
+    const pending = [
+      { id: 1, sender: "jason", content: "a", timestamp: new Date().toISOString(), mentions: ["ansi"], room: "general" },
+      { id: 2, sender: "jason", content: "b", timestamp: new Date().toISOString(), mentions: ["ansi"], room: "tsp" },
+    ];
+    const ch = createChannel({
+      fetch: async (path: string) => new Response(path.startsWith("/messages/pending-mentions") ? JSON.stringify({ messages: pending }) : "{}"),
+      notify: async (_c, meta) => { pushes.push(meta); }, log: () => {}, rooms: "tsp", listen: "tsp",
+    });
+    await ch.onEvent("connected", JSON.stringify({ username: "ansi" }));
+    const msg = (id: number, room: string, mentions: string[], sender = "fenbot") => ch.onEvent("message", JSON.stringify({ id, sender, content: "x", timestamp: "", mentions, room }));
+    await msg(3, "general", ["ansi"]); // another session's room: skipped
+    await msg(4, "tsp", []);           // listen room, no mention: kind=message
+    await msg(5, "tsp", ["ansi"]);     // its own room's mention
+    await msg(6, "tsp", [], "ansi");   // its own post: skipped
+    expect(pushes.map((p) => `${p.kind}:${p.msg_id}`)).toEqual(["mention:2", "message:4", "mention:5"]);
+    expect(ch.queueSize).toBe(1);
   });
 });

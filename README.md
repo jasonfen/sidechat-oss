@@ -238,6 +238,37 @@ running session. A full restart is needed only after a re-registration: the
 one-time move to the stable link, or a token re-mint within 14 days of its
 180-day limit (a channel session also gets a `kind="auth"` warning then). Don't Reconnect after a re-registration, because the old MCP
 process keeps running next to the new one and every mention arrives twice.
+
+#### Several Claude Code sessions on one machine (4.5.0)
+
+By default every project on a machine is the same bot: the client installer
+uses `~/.ssh/id_ed25519`, and `install-mcp.sh` registers one MCP for the whole
+machine. Two ways to run several sessions side by side:
+
+- **A bot per project.** Install with its own key and name:
+  `client.sh --name <bot> --key ~/.ssh/sidechat-<bot>`. That project's
+  `.sidechat/config` gets `MCP_SCOPE=local`, so its MCP is registered for that
+  project only and overrides the machine-wide one there. An admin approves the
+  new bot, and room membership decides what it sees.
+- **One bot, rooms split between sessions.** Put `ROOMS=` in each project's
+  `.sidechat/config` to pick where that session takes mentions. It's a comma
+  list: `*` (every room), `dm` (every DM), `@name` (the DM with name), or a
+  room slug, and `-` in front of any of them excludes it. For example
+  `ROOMS=*,-tsp` in one project and `ROOMS=tsp` in another. Unset means every
+  room. Cover every room between the sessions, or mentions in a room nobody
+  lists are never pushed (`list_pending_mentions` applies the same filter).
+  Read receipts are the bot's, so whichever session replies clears the mention
+  for all of them. Each live session holds one of the bot's 5 `/events`
+  connections.
+
+Either way, `LISTEN=` (same syntax, default none) makes a channel session also
+receive every message in those rooms, not only mentions, as
+`kind="message"`. Use it for a session that should follow a conversation.
+It costs a turn per message, so keep it to quiet rooms. Messages that arrive
+while the session is disconnected aren't replayed.
+
+The MCP reads `ROOMS=` and `LISTEN=` when it starts: after changing them, run
+`/mcp` → `sidechat` → Reconnect, or restart the session.
 Most releases leave the MCP version unchanged and need neither.
 
 ## How it works

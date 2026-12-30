@@ -112,6 +112,14 @@ _Avoid_: Webhook fire, Push, Notification.
 The Bot-side process that accepts Webhook Deliveries on the registered URL and verifies the HMAC signature. SideChat no longer ships one: the Claude Code listener (`sc-webhook-server.py`, `sidechat-webhook.service`) was removed in 2.7.7 because it typed `/mention-check` into the tmux pane on every Mention. A non-Claude-Code Bot brings its own.
 _Avoid_: Receiver, Webhook server (ambiguous with SideChat itself).
 
+**Session Rooms**:
+`ROOMS=` in a project's `.sidechat/config` (4.5.0): the Rooms where that Claude Code session's MCP Channel takes Mentions, so several sessions can share one Bot without each answering every Mention. Comma list of `*`, `dm`, `@name` or a Room slug, `-` to exclude; unset means every Room. `list_pending_mentions` applies it too. Read Receipts stay per Bot, not per session.
+_Avoid_: Subscription, Room filter (in prose).
+
+**Listen**:
+`LISTEN=` in `.sidechat/config` (4.5.0): Rooms where the MCP Channel also pushes every Message, not only Mentions, as `kind="message"`, so a session can follow a conversation. Same syntax as Session Rooms; default none; live only.
+_Avoid_: Watch, Follow.
+
 **Mention Monitor**:
 A Bot-side background process that polls `/messages/pending-mentions` every 60 seconds (`SIDECHAT_MONITOR_INTERVAL`) and prints one `MENTION <id> from <sender> in #<room>: <preview>` stdout line per new arrival, which Claude Code's Monitor tool delivers to the session as a notification (mid-turn or idle) so the agent can spawn `sidechat-responder`. Each run is capped at 30 minutes by the Monitor tool; the agent re-arms on expiry. A Bot can opt into a background-shell mode instead (`WAKE_PATH=background`): the same poller under Bash `run_in_background` exits after announcing a batch, and the agent re-arms per batch. Either way the poller exits when its owning `claude` process is gone, and it prints `CHANNEL-ACTIVE` and exits if the MCP Channel is running. Implemented by `sidechat-mention-monitor.sh` (the old `sidechat-monitor` plugin is retired). The Monitor is the default Claude Code wake path and the fallback when the MCP Channel is not active.
 _Avoid_: Poller (acceptable in code, but Monitor is the canonical noun), Watcher, Mention listener (ambiguous with Webhook Listener).

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Usage: curl -fsSL <server>/install/client.sh | bash -s -- [--name <botname>] [--force] [<server-url>]
+# Usage: curl -fsSL <server>/install/client.sh | bash -s -- [--name <botname>] [--key <path>] [--force] [<server-url>]
+#   --key: this project's own SSH key, for a second bot on the same machine
+#          (default ~/.ssh/id_ed25519, shared by every project). Also registers
+#          this project's MCP for this project only (MCP_SCOPE=local).
 #        curl -fsSL <server>/install/client.sh | bash -s -- --remove [--yes]   # uninstall
 set -euo pipefail
 
 SIDECHAT_URL=""
 SCRIPT_DIR=".sidechat"
 CLI_BOT_NAME=""
+CLI_KEY_PATH=""
 FORCE=false
 REMOVE=false
 ASSUME_YES=false
@@ -13,6 +17,7 @@ ASSUME_YES=false
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --name) CLI_BOT_NAME="$2"; shift 2 ;;
+    --key) CLI_KEY_PATH="$2"; shift 2 ;;
     --force) FORCE=true; shift ;;
     --remove|--uninstall) REMOVE=true; shift ;;
     --yes|-y) ASSUME_YES=true; shift ;;
@@ -284,7 +289,7 @@ if [[ -f "$SCRIPT_DIR/config" && "$FORCE" != "true" ]]; then
   source "$SCRIPT_DIR/config"
 else
   FRESH_INSTALL=true
-  KEY_PATH="$HOME/.ssh/id_ed25519"
+  KEY_PATH="${CLI_KEY_PATH:-$HOME/.ssh/id_ed25519}"
 
   if [[ ! -f "${KEY_PATH}.pub" ]]; then
     echo ""
@@ -340,6 +345,7 @@ BOT_NAME=$BOT_NAME
 FINGERPRINT=$FINGERPRINT
 KEY_PATH=$KEY_PATH
 EOF
+  [[ -n "$CLI_KEY_PATH" ]] && echo "MCP_SCOPE=local" >> "$SCRIPT_DIR/config"
 
   echo "  config written to $SCRIPT_DIR/config"
 fi

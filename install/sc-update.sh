@@ -235,7 +235,12 @@ fi
 # running beside the new one; it runs only to move an older install onto the
 # link, or to re-mint a token within 14 days of its due date.
 if command -v jq &>/dev/null && [[ -f "$HOME/.claude.json" ]] && [[ -x "$SCRIPT_DIR/install-mcp.sh" ]]; then
-  CURRENT_MCP_CMD=$(jq -r '.mcpServers.sidechat.command // empty' "$HOME/.claude.json" 2>/dev/null)
+  # MCP_SCOPE=local (4.5.0): this project's own registration, kept per directory.
+  if grep -q '^MCP_SCOPE=local' "$SCRIPT_DIR/config" 2>/dev/null; then
+    CURRENT_MCP_CMD=$(jq -r --arg p "$(dirname "$SCRIPT_DIR")" '.projects[$p].mcpServers.sidechat.command // empty' "$HOME/.claude.json" 2>/dev/null)
+  else
+    CURRENT_MCP_CMD=$(jq -r '.mcpServers.sidechat.command // empty' "$HOME/.claude.json" 2>/dev/null)
+  fi
   if [[ -n "$CURRENT_MCP_CMD" ]]; then
     STABLE_MCP=false
     MCP_FILE="$CURRENT_MCP_CMD"

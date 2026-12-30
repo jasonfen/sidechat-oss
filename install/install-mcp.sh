@@ -51,6 +51,8 @@ if [[ -z "${SIDECHAT_DIR:-}" ]]; then
     SIDECHAT_DIR="$HOME/.sidechat"
   fi
 fi
+# Absolute, so the registered MCP command works from any directory.
+SIDECHAT_DIR=$(cd "$SIDECHAT_DIR" 2>/dev/null && pwd || echo "$SIDECHAT_DIR")
 CONFIG="$SIDECHAT_DIR/config"
 BIN_CACHE="$SIDECHAT_DIR/mcp"
 RELEASE_REPO="${SIDECHAT_RELEASE_REPO:-jasonfen/sidechat-oss}"
@@ -290,19 +292,27 @@ fi
 
 # --- Emit the `claude mcp add` command -------------------------------------
 
+# MCP_SCOPE=local in .sidechat/config (client.sh --key sets it) registers the
+# MCP for this project only, so a second bot on the same machine can have its
+# own token; local wins over the machine-wide (user) registration. Claude Code
+# keys local registrations by directory, so those commands run from the project.
+MCP_SCOPE="${MCP_SCOPE:-user}"
+[[ "$MCP_SCOPE" == local || "$MCP_SCOPE" == user ]] || { echo "ERROR: MCP_SCOPE must be user or local, not '$MCP_SCOPE'" >&2; exit 1; }
+PROJECT_DIR=$(cd "$SIDECHAT_DIR/.." && pwd)
+
 # Construct the command the operator should run. Use -e flags so the token
 # never touches a file on disk outside the caller's invocation + Claude
 # Code's own MCP config. `--` separates Claude Code's flags from the
 # subprocess command line (required by `claude mcp add`).
 if [[ -n "$MCP_BIN" ]]; then
-  CMD=(claude mcp add "$MCP_NAME" -s user
+  CMD=(claude mcp add "$MCP_NAME" -s "$MCP_SCOPE"
        -e "SIDECHAT_URL=$SERVER_URL"
        -e "SIDECHAT_TOKEN=$TOKEN"
        -- "$MCP_BIN")
 else
   BUN_BIN="$(command -v bun)"
   MCP_ENTRY="$MCP_SRC_DIR/src/server.ts"
-  CMD=(claude mcp add "$MCP_NAME" -s user
+  CMD=(claude mcp add "$MCP_NAME" -s "$MCP_SCOPE"
        -e "SIDECHAT_URL=$SERVER_URL"
        -e "SIDECHAT_TOKEN=$TOKEN"
        -- "$BUN_BIN" run "$MCP_ENTRY")
@@ -323,14 +333,14 @@ for a in "${CMD[@]}"; do
     *) printable+=" $a" ;;
   esac
 done
+[[ "$MCP_SCOPE" == local ]] && printable=" cd $(printf '%q' "$PROJECT_DIR") &&$printable"
 echo "   $printable"
 echo ""
 
 if $APPLY; then
   echo "  --apply set — running the above now..."
   # Remove any previous registration so --apply is idempotent.
-  claude mcp remove "$MCP_NAME" -s user >/dev/null 2>&1 || true
-  "${CMD[@]}"
+  ( cd "$PROJECT_DIR" && { claude mcp remove "$MCP_NAME" -s "$MCP_SCOPE" >/dev/null 2>&1 || true; "${CMD[@]}"; } )
   mkdir -p "$BIN_CACHE" && echo "$DUE" > "$BIN_CACHE/token-expires"
   echo ""
   echo "  Done. Verify with: claude mcp list"

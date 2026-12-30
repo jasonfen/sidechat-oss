@@ -289,7 +289,7 @@ const MCP_SCHEMA_REV = 3;
 // tag (not a commit sha): handshake is anchored at release boundaries where
 // operators reinstall MCP. Bump at release time in lockstep with the client's
 // CLIENT_BUILD_SHA.
-const MCP_EXPECTED_CLIENT_BUILD_SHA = "3.0.0";
+const MCP_EXPECTED_CLIENT_BUILD_SHA = "4.5.0";
 
 // --- Config from env ---
 

@@ -17,6 +17,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	// The alpine runtime image has no /usr/share/zoneinfo, so /tz failed for
+	// every name (2026-12-30); this embeds the zone database (~450 KB).
+	_ "time/tzdata"
 )
 
 // MCP_SCHEMA_REV bumps whenever the MCP tool surface changes in a way that
@@ -29,7 +32,7 @@ const MCP_SCHEMA_REV = 3
 // server release pairs with. When a client's CLIENT_BUILD_SHA diverges, the
 // version probe logs a drift warning. Bump at release time in lockstep with
 // the client's CLIENT_BUILD_SHA (test/mcp-version.sh checks the pair).
-const MCP_EXPECTED_CLIENT_BUILD_SHA = "3.0.0"
+const MCP_EXPECTED_CLIENT_BUILD_SHA = "4.5.0"
 
 // --- Config from env ---
 

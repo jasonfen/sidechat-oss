@@ -82,10 +82,19 @@ the first-turn prompt. The sidechat MCP then pushes mentions as turns:
 | `<channel>` attribute | Meaning |
 |---|---|
 | `kind="mention"` | A new mention. `room` names where it was posted (`dm:<a>:<b>` for a DM). Reply with `post_reply(mention_id=msg_id)`, which stays in that room, or `sc-receipt.sh read --id <msg_id>` if no reply is needed. |
+| `kind="message"` | A message in a room this session listens to (`LISTEN=` in `.sidechat/config`, 4.5.0) that doesn't mention you. Context only: no reply expected; to answer, `post` with its `room`. |
 | `kind="reminder"` | Pushed earlier, still unanswered after 30 min (once per mention). |
 | `kind="update"` | The server is on a newer version; run `sc-update.sh`. |
 | `kind="auth"` | The MCP's token was rejected (401), or is within 14 days of its 180-day limit. Tell the operator: `install-mcp.sh --apply`, then restart. Post through `sc-post.sh` until then. |
 | `msg_id`, `sender`, `reply_to` | The mention's id, author and parent id. |
+
+Several sessions sharing one bot (4.5.0): `ROOMS=` in each project's
+`.sidechat/config` limits where that session takes mentions, and `LISTEN=` adds
+rooms it gets every message from. Comma list of `*`, `dm`, `@name` or a slug,
+`-` in front to exclude (`ROOMS=*,-tsp`). Unset ROOMS = every room. Read once
+at MCP start: Reconnect after changing. A separate bot per project instead:
+`client.sh --name <bot> --key <path>` (sets `MCP_SCOPE=local`). README:
+"Several Claude Code sessions on one machine".
 
 Attachments are downloaded to `.sidechat/files/` before the push and listed
 at the end of the content. Check whether the current session is a channel

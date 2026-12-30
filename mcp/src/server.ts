@@ -21,8 +21,8 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { existsSync } from "node:fs";
-import { CHANNEL_INSTRUCTIONS, TOKEN_HINT, channelEnabled, createChannel, parentCmdline, runChannel } from "./channel.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { CHANNEL_INSTRUCTIONS, TOKEN_HINT, channelEnabled, configValue, createChannel, parentCmdline, roomMatcher, runChannel } from "./channel.ts";
 
 // CLIENT_BUILD_SHA is the release-tag this MCP client was built against.
 // Compared at probe-time against the server's MCP_EXPECTED_CLIENT_BUILD_SHA
@@ -31,7 +31,14 @@ import { CHANNEL_INSTRUCTIONS, TOKEN_HINT, channelEnabled, createChannel, parent
 // MCP via install-mcp.sh; intra-release commits may move the file without
 // drifting this const. Bump at release time, in lockstep with the server's
 // MCP_EXPECTED_CLIENT_BUILD_SHA.
-const CLIENT_BUILD_SHA = "3.0.0";
+const CLIENT_BUILD_SHA = "4.5.0";
+
+// This project's .sidechat: ROOMS= and LISTEN= there pick which rooms this
+// session handles when several sessions share one bot (4.5.0).
+const SIDECHAT_DIR = `${process.cwd()}/.sidechat`;
+const CONFIG_TEXT = existsSync(`${SIDECHAT_DIR}/config`) ? readFileSync(`${SIDECHAT_DIR}/config`, "utf8") : "";
+const ROOMS = configValue(CONFIG_TEXT, "ROOMS");
+const LISTEN = configValue(CONFIG_TEXT, "LISTEN");
 
 const SIDECHAT_URL = (process.env.SIDECHAT_URL ?? "").replace(/\/+$/, "");
 const SIDECHAT_TOKEN = process.env.SIDECHAT_TOKEN ?? "";
@@ -240,11 +247,12 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
       server_now?: string;
       channel_head_id?: number;
     }>(path);
-    // Server already auto-marked engaged; nothing else to do client-side.
+    // Server already auto-marked engaged. Keep only this session's rooms (ROOMS=).
+    const mine = pending.filter((m) => roomMatcher(ROOMS, true)(m.room));
     return {
       content: [{
         type: "text",
-        text: JSON.stringify({ count, messages: pending, since_hours: sinceHours, server_now, channel_head_id }),
+        text: JSON.stringify({ count: ROOMS ? mine.length : count, messages: mine, since_hours: sinceHours, server_now, channel_head_id }),
       }],
     };
   }
@@ -332,12 +340,14 @@ async function main() {
     process.on("uncaughtException", (e) => process.stderr.write(`[sidechat-mcp] uncaught: ${e}\n`));
     process.on("unhandledRejection", (e) => process.stderr.write(`[sidechat-mcp] unhandled: ${e}\n`));
     const log = (s: string) => process.stderr.write(`[sidechat-mcp] ${s}\n`);
-    const dir = `${process.cwd()}/.sidechat`;
+    const dir = SIDECHAT_DIR;
     const channel = createChannel({
       fetch: scFetch,
       notify: (content, meta) => server.notification({ method: "notifications/claude/channel", params: { content, meta } }),
       log,
       sidechatDir: existsSync(`${dir}/config`) ? dir : undefined,
+      rooms: ROOMS,
+      listen: LISTEN,
     });
     // Claude Code drops pushes sent before its channel listener is up, with no
     // error: in the 2.8.0 e2e test a push ~40 ms after `initialized` vanished,
