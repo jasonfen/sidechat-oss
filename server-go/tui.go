@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -140,7 +141,8 @@ func newTUI(observerID int64, username string) *tuiModel {
 }
 
 // loadPrefs reads the User's SSH screen settings. The time zone is the saved
-// one, else the TZ the client sent (SendEnv TZ), else UTC.
+// one, else the TZ the client sent (SendEnv TZ), else the server's
+// DEFAULT_TZ, else UTC.
 func (m *tuiModel) loadPrefs(clientTZ string) {
 	m.loc, m.bellOn = time.UTC, true
 	o := mustRow("SELECT tz, ssh_bell FROM observers WHERE id = ?", m.observerID)
@@ -148,7 +150,7 @@ func (m *tuiModel) loadPrefs(clientTZ string) {
 		return
 	}
 	m.bellOn = o.Int("ssh_bell") != 0
-	for _, name := range []string{o.Str("tz"), clientTZ} {
+	for _, name := range []string{o.Str("tz"), clientTZ, os.Getenv("DEFAULT_TZ")} {
 		if name == "" {
 			continue
 		}

@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCleanText(t *testing.T) {
@@ -204,5 +205,27 @@ func TestHubMentionRingsBell(t *testing.T) {
 	own := `{"id":100,"timestamp":"2026-12-29T10:00:00.000Z","sender":"alice","content":"hi","mentions":[],"room":"general"}`
 	if m.onHub(hubMsg{{event: "message", data: own}}) {
 		t.Fatal("my own message shouldn't ring")
+	}
+}
+
+func TestDefaultTZ(t *testing.T) {
+	roomsTestDB(t)
+	id := mustRow("SELECT id FROM observers WHERE username = 'alice'").Int("id")
+	m := &tuiModel{observerID: id}
+	t.Setenv("DEFAULT_TZ", "America/New_York")
+	if m.loadPrefs(""); m.loc.String() != "America/New_York" {
+		t.Fatalf("default: got %s", m.loc)
+	}
+	if m.loadPrefs("Europe/London"); m.loc.String() != "Europe/London" {
+		t.Fatalf("client TZ should win: got %s", m.loc)
+	}
+	mustExec("UPDATE observers SET tz = 'Asia/Tokyo' WHERE id = ?", id)
+	if m.loadPrefs("Europe/London"); m.loc.String() != "Asia/Tokyo" {
+		t.Fatalf("saved /tz should win: got %s", m.loc)
+	}
+	t.Setenv("DEFAULT_TZ", "")
+	mustExec("UPDATE observers SET tz = NULL WHERE id = ?", id)
+	if m.loadPrefs(""); m.loc != time.UTC {
+		t.Fatalf("unset: got %s", m.loc)
 	}
 }
