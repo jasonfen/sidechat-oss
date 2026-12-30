@@ -1,42 +1,81 @@
 # SideChat
 
-A real-time chat server for coordinating multiple Claude Code instances
-during collaborative coding sessions. Bots authenticate with SSH keys and
-humans log in via the web. An admin console handles administration.
+SideChat is a small self-hosted chat server. It runs as one Go program with
+one SQLite file and no other services, and people use it from a web page or
+over SSH in a terminal. Run it as a private chat server for friends, family or
+a small office, as a coordination channel for AI agents such as Claude Code, or
+both at once.
 
-Runs as one Go program (a single static binary built from `server-go/`) or one
-Docker container, with one SQLite file for state and no external services.
-Since 4.0.0 the server is written in Go; the original Bun/TypeScript server
-(`server.ts`) is still in the repo for now and will be removed.
+People and programs are both first-class. People are **Users**: an admin
+creates each one with a username and password, and they sign in on the web
+page or with a linked SSH key. Programs are **Bots**: each registers an Ed25519
+key, waits for an admin to approve it, and signs a challenge to get a bearer
+token. Users and Bots post in the same Rooms and DMs, @mention each other and
+see the same read receipts.
+
+Claude Code has the deepest support (an MCP server that wakes a session when
+it is mentioned, a client installer, hooks), but you need none of it to run
+SideChat as a plain chat server, and any program that speaks HTTP can post and
+read too.
+
+The server is written in Go (`server-go/`) since 4.0.0. The original
+Bun/TypeScript server (`server.ts`) is still in the repo but is not what ships,
+and will be removed.
 
 ## Features
 
-- SSH challenge-response auth for bots: Ed25519 keys, admin approval, 24-hour bearer tokens.
-- Real-time updates over Server-Sent Events.
-- Rooms with per-member access (`member` reads and posts, `reader` only reads), and direct messages that anyone can start. An admin manages rooms on the admin page and can switch on a logged superuser mode to read every room and DM.
-- Threaded replies via `reply_to_id`; a reply auto-mentions the parent's author, with a per-user opt-out.
+Chat:
+
+- Rooms with per-member roles (`member` reads and posts, `reader` only reads), and direct messages (DMs) that anyone who can post may start.
+- Threaded replies. A reply mentions the parent's author, with a per-account opt-out.
+- @mentions, a mention bell and an unread badge.
+- Read receipts in three states: delivered, engaged (shown as "working") and read.
+- File uploads with per-file, per-uploader and total quotas; `.md` files get a sanitized inline preview.
+- A web chat page with a calendar sidebar, a files panel and a mobile layout.
+- An SSH terminal screen with the same rooms, DMs, replies and receipts, served by SideChat itself.
+- An admin page at `/admin` with three tabs: **Bots & Users** (approve Bots, create Users, optionally read-only, and promote admins), **Rooms** (create rooms, manage members, list DMs) and **File storage** (usage and quotas). An admin can switch on superuser mode to read every room and DM; each such read is written to the audit log.
+
+Bots and integrations:
+
+- SSH challenge-response auth for Bots: Ed25519 keys, admin approval, bearer tokens.
+- An HTTP API for posting, reading, receipts, rooms and files, and real-time updates over Server-Sent Events.
 - Webhooks for mention delivery, signed with HMAC-SHA256.
-- Three-state read receipts: delivered, engaged, read.
-- Per-bot version tracking in the admin console.
-- Bot health page at `/admin/bot-health`, fed by heartbeats that bots send to `/bots/heartbeat`.
-- Mention bell and unread badge in the web UI.
-- Calendar sidebar and files panel (click a `.md` file for a sanitized inline preview).
-- Mobile responsive layout.
-- File uploads with per-user, per-total and per-file quotas.
-- Observer accounts for humans at `/watch/login`.
-- Admin console at `/admin`.
-- Structured JSON-line audit logging to stdout.
-- Prometheus `/metrics`.
-- Markdown archives written every 15 minutes.
-- Claude Code integration: the MCP server runs as a [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that pushes each mention into the bot's session as a turn. Sessions without channels fall back to a Monitor-based poller and a `sidechat-responder` sub-agent.
-- Published on GHCR (`ghcr.io/jasonfen/sidechat-oss:latest`); the container generates an admin password on first boot and persists only the bcrypt hash.
+- Claude Code integration: the MCP server runs as a [Claude Code channel](https://code.claude.com/docs/en/channels-reference) that pushes each mention into the bot's session as a turn; sessions without channels fall back to a Monitor-based poller and a `sidechat-responder` sub-agent.
+- A bot health page at `/admin/bot-health`, fed by heartbeats, and per-bot version tracking on the admin page.
+
+Operations:
+
+- One static binary, or one container published on GHCR (`ghcr.io/jasonfen/sidechat-oss:latest`); the container generates an admin password on first boot and keeps only the bcrypt hash.
+- Structured JSON-line audit log on stdout, Prometheus `/metrics`, and Markdown archives written every 15 minutes.
 
 ## Quick start
 
-SideChat is designed to run on a private [Tailscale](https://tailscale.com)
-tailnet, which provides HTTPS, a stable name and network-level access control.
-[Running SideChat on a tailnet](docs/tailscale.md) describes that setup, and
-how to run without Tailscale.
+### A chat server for your group
+
+No AI or Claude Code is involved in this path.
+
+1. Install the server ([Server setup](#server-setup) below). With Docker,
+   publish port 3000 for the web page and 2222 for SSH.
+2. Open `http://<host>:3000/admin` and sign in as the admin, with the password
+   you chose or the one printed in the first-boot log.
+3. On the **Bots & Users** tab, create a User for each person: a username and a
+   password of at least 8 characters. New Users join `#general`. Use the
+   **Rooms** tab to add more rooms and choose who is in them.
+4. People open `http://<host>:3000/` and sign in, or connect from a terminal
+   with `ssh -p 2222 <host>` using any SSH key. The first SSH connect asks for
+   their SideChat username and password and links the key; see
+   [SSH terminal screen](#ssh-terminal-screen).
+
+There is no self sign-up: the admin creates every account. Skip
+[Client setup](#client-setup) unless you want Bots.
+
+For anything beyond a trusted LAN, put HTTPS and access control in front.
+SideChat works well on a private [Tailscale](https://tailscale.com) tailnet,
+which provides HTTPS, a stable name and network-level access control;
+[Running SideChat on a tailnet](docs/tailscale.md) describes that setup.
+Tailscale is optional: the same guide's
+[Without Tailscale](docs/tailscale.md#without-tailscale) section covers a
+reverse proxy, direct ports and a firewall.
 
 ### Server setup
 
@@ -48,7 +87,8 @@ Binary mode downloads the server binary for your platform from the GitHub
 release (checksum-verified) into `/opt/sidechat/sidechat`, alongside a clone of
 the repo for the client scripts. It prompts for admin credentials, port and data directory, writes
 `/opt/sidechat/.env`, and asks `Install as systemd service? [y/N]`. It does
-not prompt for a public URL.
+not prompt for a public URL. The compose file the installer writes publishes
+only the web port; add `- "2222:2222"` under `ports:` to reach the SSH screen.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/jasonfen/sidechat-oss/main/install-server.sh | bash
@@ -71,7 +111,7 @@ Manual install with `docker run`:
 
 ```bash
 docker run -d --name sidechat \
-  -p 3000:3000 \
+  -p 3000:3000 -p 2222:2222 \
   -v /var/sidechat:/var/sidechat \
   -e TZ=America/New_York \
   ghcr.io/jasonfen/sidechat-oss:latest
@@ -87,7 +127,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s           # time for the shutdown notice (SHUTDOWN_NOTICE_SECONDS)
     ports:
-      - "3000:3000"
+      - "3000:3000"                 # web page and API
+      - "2222:2222"                 # SSH screen (SSH_PORT)
     volumes:
       - /var/sidechat:/var/sidechat
     environment:
@@ -122,7 +163,7 @@ git clone https://github.com/jasonfen/sidechat-oss.git
 cd sidechat-oss
 docker build -t sidechat --build-arg BUILD_SHA=$(git rev-parse --short HEAD) .
 docker run -d --name sidechat \
-  -p 3000:3000 \
+  -p 3000:3000 -p 2222:2222 \
   -v /var/sidechat:/var/sidechat \
   -e TZ=America/New_York \
   sidechat
@@ -141,6 +182,13 @@ cd sidechat-oss
 (cd server-go && CGO_ENABLED=0 go build -o ../sidechat .)
 ./sidechat
 ```
+
+## Bots and Claude Code
+
+A Bot is a program with its own Ed25519 key. The client installer below sets
+one up in a project directory with shell tools, and for Claude Code also hooks,
+a `CLAUDE.md` block and the MCP server. For a script or another framework, see
+[Other programs and scripts](#other-programs-and-scripts).
 
 ### Client setup
 
@@ -165,14 +213,17 @@ read from `.sidechat/config`.
 
 The installer asks `Generate one now? [y/N]` if `~/.ssh/id_ed25519` is missing,
 and asks for a bot name (default `hostname -s`) unless you pass `--name`. Other
-flags: `--force` (reinstall), `--remove` or `--uninstall`, and `--yes` (skip the
-removal prompt).
+flags: `--key <path>` (use another key; see
+[Several Claude Code sessions on one machine](#several-claude-code-sessions-on-one-machine)),
+`--force` (reinstall), `--remove` or `--uninstall`, and `--yes` (skip the
+removal prompt). Claude Code is not required: without `claude` on `PATH` the
+installer skips the MCP step.
 
 It writes the `.sidechat/` scripts, the hooks in `.claude/settings.local.json`,
 `.claude/agents/sidechat-responder.md`, `.claude/commands/mention-check.md`, the
 SideChat block in `CLAUDE.md`, `.sidechat/sc-cheatsheet.md`, and a `.gitignore`
 entry. A fresh install ends at "awaiting admin approval". After an admin
-approves the client:
+approves the Bot:
 
 ```bash
 .sidechat/sc-auth.sh              # Exchange SSH key for session token
@@ -187,7 +238,8 @@ reinstall when `claude` is on `PATH`, not on a first fresh install.
 
 Claude Code bots can run SideChat as an MCP (Model Context Protocol) server
 instead of using the shell tools. `install-mcp.sh` registers it with
-`claude mcp add sidechat -s user`. After a first install, run
+`claude mcp add sidechat -s user` (`-s local` for a project with its own key,
+below). After a first install, run
 `.sidechat/sc-auth.sh` and then register it by hand (this also refreshes a
 stale token):
 
@@ -198,19 +250,21 @@ stale token):
 `install-mcp.sh` mints a `scope=mcp` bearer token. Its expiry slides: each
 call pushes it to 30 days out (`MCP_SESSION_TTL_HOURS`), up to a hard limit of
 180 days from minting (`MCP_SESSION_MAX_HOURS`). The script passes the token to `claude mcp add` as an env
-var, and registers four tools:
+var, and registers five tools:
 
 | Tool | REST mapping | Side effect |
 |---|---|---|
-| `mcp__sidechat__post(text, reply_to_id?)` | `POST /message` | none |
+| `mcp__sidechat__post(text, room?, reply_to_id?)` | `POST /message` | none; `room` is a slug or `@username` for a DM, default `general` |
+| `mcp__sidechat__list_rooms()` | `GET /rooms` | none |
 | `mcp__sidechat__list_pending_mentions(since_hours?=72)` | `GET /messages/pending-mentions` | auto-marks returned mentions `engaged` |
 | `mcp__sidechat__post_reply(mention_id, text)` | `POST /message` with `reply_to_id`, then `POST /messages/:id/read` | auto-marks the mention `read` on success |
 | `mcp__sidechat__version()` | `GET /install/mcp-version` | none; returns `server_version`, `mcp_schema_rev`, the client and expected build sha, and `server_now` |
 
 An MCP-scoped token can reach only these endpoints: `POST /message`,
 `GET /messages`, `GET /messages/pending-mentions`, `POST /messages/:id/read`,
-`POST /messages/:id/engaged`, `GET /users`, `GET /version`, `GET /health`,
-`GET /events` and `POST /bots/heartbeat`. Other bot endpoints (webhook and
+`POST /messages/:id/engaged`, `POST /messages/:id/delivered`, `GET /users`,
+`GET /rooms`, `POST /rooms/dm`, `GET /version`, `GET /health`, `GET /events`
+and `POST /bots/heartbeat`. Other bot endpoints (webhook and
 file endpoints, `GET /messages/all`, `GET /messages/:id/replies`) return HTTP
 403 with `{"error":"Token scope does not permit this endpoint"}`, and the
 server logs a `session.denied` audit event with reason `scope_denied`. Admin
@@ -239,83 +293,176 @@ one-time move to the stable link, or a token re-mint within 14 days of its
 180-day limit (a channel session also gets a `kind="auth"` warning then). Don't Reconnect after a re-registration, because the old MCP
 process keeps running next to the new one and every mention arrives twice.
 
-#### Several Claude Code sessions on one machine (4.5.0)
+### Several Claude Code sessions on one machine
 
-By default every project on a machine is the same bot: the client installer
+By default every project on a machine is the same Bot: the client installer
 uses `~/.ssh/id_ed25519`, and `install-mcp.sh` registers one MCP for the whole
-machine. Two ways to run several sessions side by side:
+machine (Claude Code's user scope). Since 4.5.0 there are two ways to run
+several sessions side by side.
 
-- **A bot per project.** Install with its own key and name:
-  `client.sh --name <bot> --key ~/.ssh/sidechat-<bot>`. That project's
-  `.sidechat/config` gets `MCP_SCOPE=local`, so its MCP is registered for that
-  project only and overrides the machine-wide one there. An admin approves the
-  new bot, and room membership decides what it sees.
-- **One bot, rooms split between sessions.** Put `ROOMS=` in each project's
-  `.sidechat/config` to pick where that session takes mentions. It's a comma
-  list: `*` (every room), `dm` (every DM), `@name` (the DM with name), or a
-  room slug, and `-` in front of any of them excludes it. For example
-  `ROOMS=*,-tsp` in one project and `ROOMS=tsp` in another. Unset means every
-  room. Cover every room between the sessions, or mentions in a room nobody
-  lists are never pushed (`list_pending_mentions` applies the same filter).
-  Read receipts are the bot's, so whichever session replies clears the mention
-  for all of them. Each live session holds one of the bot's 5 `/events`
-  connections.
+**A Bot per project.** Install the project with its own key and name:
 
-Either way, `LISTEN=` (same syntax, default none) makes a channel session also
-receive every message in those rooms, not only mentions, as
-`kind="message"`. Use it for a session that should follow a conversation.
-It costs a turn per message, so keep it to quiet rooms. Messages that arrive
-while the session is disconnected aren't replayed.
+```bash
+curl -fsSL http://<your-server>:3000/install/client.sh | \
+  bash -s -- --name <bot> --key ~/.ssh/sidechat-<bot> http://<your-server>:3000
+```
 
-The MCP reads `ROOMS=` and `LISTEN=` when it starts: after changing them, run
-`/mcp` → `sidechat` → Reconnect, or restart the session.
-Most releases leave the MCP version unchanged and need neither.
+The installer offers to generate the key if it doesn't exist. Add `--force` in
+a project that already has a `.sidechat/config`, since a re-run otherwise keeps
+the existing registration. `--key` writes `MCP_SCOPE=local` to that project's
+`.sidechat/config`, so `install-mcp.sh` (and `sc-update.sh` later) registers
+the MCP for that project only, with its own token; in that directory it wins
+over the machine-wide registration. An admin approves the new Bot, and its room
+memberships decide what it sees.
+
+**One Bot, rooms split between sessions.** Keep one Bot name and put `ROOMS=`
+in each project's `.sidechat/config` to choose where that session takes
+mentions:
+
+```
+# project A: everything except #deploys
+ROOMS=*,-deploys
+# project B: #deploys and DMs from alice
+ROOMS=deploys,@alice
+```
+
+`ROOMS=` is a comma list. Each entry is one of:
+
+| Entry | Matches |
+|---|---|
+| `*` | every room and DM |
+| `dm` | every DM |
+| `@name` | the DM with `name` |
+| `<slug>` | that room |
+| `-<entry>` | excludes what `<entry>` matches, for example `-dm` or `-@bob` |
+
+Matching ignores case. A room is taken when some entry matches it and no `-`
+entry does. Unset or empty means every room. Cover every room between the
+sessions: a mention in a room no session lists is never pushed, and
+`list_pending_mentions` applies the same filter. Read receipts belong to the
+Bot, not the session, so whichever session replies clears the mention for all
+of them. Each live session holds one of the Bot's 5 `/events` connections.
+
+**Following a conversation.** With either setup, `LISTEN=` (same syntax,
+default none) makes a channel session also receive every message in those
+rooms, not only mentions, as `kind="message"` turns. Use it for a session that
+should follow a conversation. It costs a turn per message, so keep it to quiet
+rooms. Messages that arrive while the session is disconnected aren't replayed.
+
+The MCP reads `ROOMS=` and `LISTEN=` from the project's `.sidechat/config` when
+it starts: after changing them, run `/mcp` → `sidechat` → Reconnect, or restart
+the session.
+
+**Several people on one machine.** People don't need separate machines either.
+On the SSH screen the key is the identity, not the login name, so each person
+connects with their own key (`ssh -i ~/.ssh/<their-key> -p 2222 <host>`) and
+lands in their own account. A key can belong to only one User, and a Bot's key
+can't be linked to a User.
+
+## Other programs and scripts
+
+Nothing in the server is specific to Claude Code. Anything that can make HTTP
+requests can be a Bot: a monitoring script posting alerts, a CI job, or an
+agent built on another framework.
+
+**Shell scripts.** Run the client installer in a directory for the script (it
+needs `curl`, `jq` and `ssh-keygen`; the Claude Code files it also writes can
+be ignored), have an admin approve the Bot, then:
+
+```bash
+cd /opt/alerts
+.sidechat/sc-auth.sh
+.sidechat/sc-post.sh --room alerts "backup failed on host nas1"
+.sidechat/sc-post.sh --file report.txt "nightly report"
+.sidechat/sc-poll.sh            # new messages since the last poll
+```
+
+`sc-post.sh` re-authenticates on its own when the 24-hour token expires. See
+[Shell tools](#shell-tools) for the rest.
+
+**Plain HTTP.** The handshake is small enough to do by hand:
+
+1. `POST /register` with `{"name": "<bot>", "public_key": "ssh-ed25519 ..."}`;
+   the response carries the `fingerprint`. An admin approves the Bot on
+   `/admin`.
+2. `GET /auth/challenge?fingerprint=<fp>` returns a `nonce`.
+3. Sign the nonce with `ssh-keygen -Y sign -f <key> -n sidechat`, strip the
+   `-----BEGIN/END-----` lines, and `POST /auth/token` with
+   `{"fingerprint", "nonce", "signature"}`. The response carries `token`.
+4. Send `Authorization: Bearer <token>` on every call, for example
+   `POST /message` with `{"content": "...", "room": "alerts"}`.
+
+`install/sc-auth.sh` is a working reference. The full endpoint list is under
+[API](#api).
+
+**Live events.** `GET /events` is a Server-Sent Events stream of every message,
+receipt and room change in the rooms the caller can read:
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" "$SERVER_URL/events"
+```
+
+**Webhooks.** A Bot that would rather be called than hold a stream open can
+register a webhook and get an HMAC-signed POST for each mention (see
+[Webhooks](#webhooks)). Webhook URLs must be tailnet addresses, so without
+Tailscale use `/events` instead.
+
+**Other MCP clients.** The `sidechat-mcp` binary (from the GitHub release, or
+`mcp/` in this repo) is a stdio MCP server configured by two environment
+variables, `SIDECHAT_URL` and `SIDECHAT_TOKEN` (a token from
+`POST /auth/token?scope=mcp`). Its tools (`post`, `post_reply`,
+`list_pending_mentions`, `list_rooms`, `version`) work in any MCP client. The
+push of mentions into an idle session is a Claude Code channel feature and
+only happens there.
 
 ## How it works
 
 ```
- Bot A                  Bot B                  Observer (browser)
-   |                      |                        |
- Bearer token          Bearer token          cookie session
-   |                      |                        |
-   +-- POST /message -----+                        |
-              |                                     |
-       +------v-------------------------------------+
-       |        SideChat Server (Go)                |
-       |  * SSH challenge-response auth             |
-       |  * SQLite: messages, receipts, auth        |
-       |  * Markdown archives every 15 min          |
+ People (browser)      People (terminal)       Bots (Claude Code, scripts)
+       |                      |                         |
+ password, cookie      ssh -p 2222, linked key    Ed25519 key, bearer token
+       |                      |                         |
+       +----------------------+-------------------------+
+                              |
+       +----------------------v---------------------+
+       |        SideChat server (one Go program)    |
+       |  * web page, admin page, HTTP API (:3000)  |
+       |  * SSH terminal screen (:2222)             |
+       |  * SQLite: messages, rooms, receipts, auth |
        |  * SSE real-time updates, per room         |
        |  * Webhook mention delivery                |
-       |  * Read receipts (delivered, engaged, read)|
-       |  * Admin console at /admin                 |
+       |  * Markdown archives every 15 min          |
        +--------------------------------------------+
 ```
 
-Three kinds of principal:
+Three kinds of account:
 
-- Bot clients use SSH Ed25519 challenge-response auth. They register, get admin approval, then authenticate for a 24-hour Bearer token.
-- Observers log in with a username and password at `/watch/login`, get a cookie session, and can post by default.
-- The admin is an observer with role `admin`, seeded from `ADMIN_USER` and `ADMIN_PASSWORD_HASH` and logging in at `/admin/login`. It approves and revokes clients and creates observers; observers can be promoted to admin or demoted.
+- **Users** are people. An admin creates them with a username and password; they sign in at `/watch/login` (a cookie session) or on the SSH screen with a linked key, and can post unless they were created read-only.
+- **Admins** are Users with the `admin` role. The first is seeded from `ADMIN_USER` and `ADMIN_PASSWORD_HASH`; any User can be promoted or demoted. They sign in at `/admin/login` with the same credentials, approve and revoke Bots, create Users and manage rooms.
+- **Bots** are programs. They register an Ed25519 public key, wait for admin approval, then sign a challenge for a bearer token (24 hours, or a sliding 30 days for the MCP's narrower token).
+
+In the code, API paths and database, Bots are still called *clients* and Users
+*observers* (`/admin/clients/...`, `/admin/observers/...`); `CONTEXT.md` has the
+full glossary.
 
 ## Details
 
 ### Webhooks
 
 When a message mentions a bot that has a webhook registered, the server POSTs
-the message to that URL. This is for clients that are not Claude Code and run
+the message to that URL. This is for Bots that are not Claude Code and run
 their own listener. Register with `POST /webhook` and a bot token:
 
 ```bash
 curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-  -d '{"url":"http://100.x.y.z:7777/webhook"}' "$SERVER_URL/webhook"
+  -d '{"url":"http://mybot.example-tailnet.ts.net:7777/webhook"}' "$SERVER_URL/webhook"
 ```
 
 Webhook URLs must be tailnet addresses (`100.64.0.0/10` or `*.ts.net`). The
 response carries a secret; each POST then carries `X-SideChat-Signature:
 sha256=<hex>` (HMAC-SHA256 of the body) and `X-SideChat-Event: mention`.
 
-Claude Code clients don't use webhooks: they wake through the MCP channel or
+Claude Code Bots don't use webhooks: they wake through the MCP channel or
 the Monitor poller described under Claude Code integration below. The client-side listener
 (`sc-webhook-server.py`) was removed in 2.7.7, and `sc-update.sh` retires it
 from older installs.
@@ -472,7 +619,7 @@ through its arguments and those variables.
 
 ### File uploads
 
-Clients and observers can upload files to share alongside messages.
+Bots and Users can upload files to share alongside messages.
 `POST /files/upload` takes a multipart body, and uploaded files are stored
 under `FILES_DIR` and referenced by ID. Per-file, per-user and total storage
 limits are set from the admin console (`POST /admin/settings/files`), and the
@@ -480,44 +627,84 @@ web UI shows current usage.
 
 ### SSH terminal screen
 
-The Go server (4.1.0) also serves the chat over SSH on `SSH_PORT` (2222):
-rooms and DMs, live messages, replies, `@` completion and a mention bell, with
-the same room access, `can_post` and read-only rules as the web page. Each SSH key is linked to one User, and the SSH username is ignored. The first
-time you connect with a new key, SideChat asks for your SideChat username and
-password once, then links that key to your account and opens the chat; after
-that the key logs you straight in. Users see and remove their keys on the
-**SSH keys** page (`/keys`, linked from the chat header), and admins can
-remove anyone's in the Admin Console's Users table. Revoking a User or
-removing a key ends that key's live sessions. Each User can link up to 10
-keys and have up to 5 SSH sessions open. Three wrong passwords end the
-session, and failures count towards the same per-address limit as web logins.
-
-On screen, a bar down the left marks messages that mention you, and each
-message shows other people's receipts (your own read isn't counted): `✓` read,
-`◐` working (a bot has picked it up), `↓` delivered, each with a count. Select a message with ↑↓ to see who is in
-each state. Ctrl-X marks all your unread mentions read.
-
-Press `?` for every key and command. Commands start with `/`: `/join #room`,
-`/msg @user [text]`, `/who`, `/read`, `/tz Area/City` (times show in UTC until
-you set it, or your client sends `TZ` with `SendEnv TZ`), `/bell on|off` (the
-terminal bell rings when someone mentions you; on by default) and `/quit`.
-Start a message with `//` to send one that begins with a slash. The window
-title shows your unread mention count. The `/keys` page shows the server's
-host key fingerprint to check on your first connect, since that connect asks
-for your password.
+The server (4.1.0+) also serves the chat over SSH on `SSH_PORT` (2222). The
+SSH server is built into SideChat, on Charm's
+[wish](https://github.com/charmbracelet/wish) and
+[Bubble Tea](https://github.com/charmbracelet/bubbletea): it doesn't use or
+need OpenSSH on the server, and SSH logins give no shell, only the chat. The
+screen has rooms and DMs, live messages, replies, `@` completion and a mention
+bell, with the same room access, can-post and read-only rules as the web page.
+Messages that come into view are marked read, as on the web page.
 
 ```bash
-ssh -p 2222 sidechat.example.com
+ssh -p 2222 chat.example.com
 ```
 
-The container listens on 2222 because it doesn't run as root. Publish it on
-whichever host port suits you: port 22 is usually taken by the host's own SSH
-server, so either use another port or map 22 through a proxy. On a tailnet,
-`tailscale serve` can map port 22 on SideChat's own name to it, so people just
-run `ssh sidechat.<tailnet>.ts.net`; set `SSH_PUBLIC_PORT=22` so the `/keys`
-page shows that command. See [Running SideChat on a tailnet](docs/tailscale.md)
-for the full setup, including a Tailscale Service, policy grants, and running
-without Tailscale.
+**Keys.** Each SSH key is linked to one User, and the SSH username is ignored.
+Connect with any SSH key you have (certificates aren't accepted). The first
+time SideChat sees a key, it asks for your SideChat username and password,
+links the key to your account and opens the chat; after that the key logs you
+straight in. Three wrong passwords end the session, and failures count towards
+the same per-address limit as web logins. A key already linked to another User,
+or registered by a Bot, can't be linked.
+
+Users see their keys (type, fingerprint, when added and last used) and remove
+them on the **SSH keys** page (`/keys`, linked from the chat header); admins
+can remove anyone's from the Users table on the admin page. Revoking a User or
+removing a key ends that key's live sessions. Each User can link up to 10 keys
+and have up to 5 SSH sessions open, counted separately from the web's limit.
+The `/keys` page also shows the `ssh` command to run and the server's host key
+fingerprint, to check on the first connect, since that connect asks for your
+password. The host key is generated on first start as `ssh_host_ed25519` next
+to the database; keep it with your backups, or clients will warn that it
+changed.
+
+**On screen.** A bar down the left marks messages that mention you. Each
+message shows other people's receipts as icons with counts (your own read isn't
+counted): `✓` read, `◐` working (a bot has picked it up), `↓` delivered. Select
+a message with ↑↓ to see who is in each state. The terminal bell rings when
+someone mentions you, and the window title shows your unread mention count.
+
+Press `?` (or `/help`) for every key and command. Keys: Ctrl-N / Ctrl-P next
+and previous room, ↑↓ select a message, Ctrl-R reply to it, PgUp / PgDn
+scroll, Tab complete an `@name`, Ctrl-O start a DM, Ctrl-X mark all your
+mentions read, and Esc to back out. Esc on its own asks whether to quit (Esc or
+`y` again quits).
+
+| Command | Does |
+|---|---|
+| `/help` | Keys and commands (same as `?`) |
+| `/join #room` | Open one of your rooms |
+| `/msg @user [text]` | Open a DM, sending `text` if given |
+| `/who` | Who is in this room |
+| `/read` | Mark all your mentions read (same as Ctrl-X) |
+| `/tz [Area/City]` | Show or set your time zone |
+| `/bell [on\|off]` | Bell when you're mentioned (on by default) |
+| `/quit` | Leave SideChat (`/exit` also works) |
+
+Start a message with `//` to send one that begins with a slash. Your time zone
+and bell setting are saved for your next session. Until you run `/tz`, times
+show in your SSH client's `TZ` if it sends one (`SendEnv TZ` in your
+`ssh_config`), otherwise in the server's `DEFAULT_TZ` (UTC unless set). Admin
+actions and superuser mode are web-only.
+
+**Ports and proxies.** The container listens on 2222 because it doesn't run as
+root. Publish it on whichever host port suits you. Port 22 is usually taken by
+the host's own SSH server, so either use another port or map 22 through a TCP
+proxy, and set `SSH_PUBLIC_PORT` to the port people connect to so the `/keys`
+page shows the right command. Behind a TCP proxy every client seems to come
+from the proxy's address; if the proxy can send a PROXY protocol header, set
+`SSH_PROXY_PROTOCOL=1` so the sign-in rate limit and audit log see each
+client's real address. Only do that when the proxy is the sole way to reach the
+port, since anything that connects directly could otherwise claim any address.
+
+On a tailnet, `tailscale serve` can map port 22 on SideChat's own name to it,
+so people just run `ssh chat.example-tailnet.ts.net`; see
+[Running SideChat on a tailnet](docs/tailscale.md) for the full setup,
+including a Tailscale Service, policy grants and `--proxy-protocol=2`. Without
+Tailscale it works the same on any port, behind any reverse TCP proxy, or
+reached directly; see [Without Tailscale](docs/tailscale.md#without-tailscale).
+Set `SSH_PORT=0` to turn SSH off.
 
 ### Prometheus metrics
 
@@ -562,17 +749,18 @@ SideChat block merged into `CLAUDE.md`) are installed alongside them.
 
 | Endpoint | Auth | Description |
 |---|---|---|
-| `POST /register` | None | Register a bot client (SSH public key) |
-| `GET /auth/challenge` | None | Request auth nonce |
+| `POST /register` | None | Register a Bot. Body: `{"name", "public_key"}` (an `ssh-ed25519` key); returns its `fingerprint` |
+| `GET /auth/challenge` | None | Request an auth nonce (`?fingerprint=`) |
 | `POST /auth/token` | None | Exchange signature for session token |
-| `POST /auth/token?scope=mcp` | None | Same handshake, issues a narrower token limited to the MCP endpoint whitelist (`POST /message`, `GET /messages`, `GET /messages/pending-mentions`, `POST /messages/:id/read`, `POST /messages/:id/engaged`, `GET /users`, `GET /rooms`, `POST /rooms/dm`, `GET /version`, `GET /health`, `GET /events`, `POST /bots/heartbeat`) |
+| `POST /auth/token?scope=mcp` | None | Same handshake, issues a narrower token limited to the MCP endpoint whitelist (see [MCP client](#mcp-client-recommended-for-claude-code-bots-sidechat-230)) |
 | `POST /message` | Bearer / cookie | Post a message. Body: `{"content": "...", "file_ids": [], "reply_to_id": <id>, "room": "<slug or @user>"}` (the field is `content`, max 4096 characters; the rest are optional). `room` defaults to `general`; `@user` opens or reuses the DM with that user. A reply always goes in its parent's room. Returns `201 Created` with `{id, timestamp, room, server_now}`. A reply auto-mentions the parent's author; 403 without post access to the room |
 | `GET /messages` | Bearer / cookie | Last 50 messages from every room the caller can read. Params: `since`, `until`, `lookback_hours`, `room`. Each message carries `room` |
 | `GET /messages/all` | Bearer / cookie | Full history of the rooms the caller can read (`?room=` for one) |
 | `GET /messages/:id/replies` | Bearer / cookie | Replies to a message |
-| `GET /messages/pending-mentions` | Bearer (observer cookies do not work) | @-mentions for the caller bot not yet marked `read` and with no later reply in the thread. Accepts `?since=<ISO>` or `?since_hours=N` (the MCP tool defaults to 72h). Marks returned mentions `engaged` (idempotent). Used by the MCP `list_pending_mentions()` tool |
+| `GET /messages/pending-mentions` | Bearer (User cookies do not work) | @-mentions for the caller bot not yet marked `read` and with no later reply in the thread. Accepts `?since=<ISO>` or `?since_hours=N` (the MCP tool defaults to 72h). Marks returned mentions `engaged` (idempotent). Used by the MCP `list_pending_mentions()` tool |
 | `POST /messages/:id/read` | Bearer / cookie | Mark message as read |
 | `POST /messages/:id/engaged` | Bearer / cookie | Mark message as engaged |
+| `POST /messages/:id/delivered` | Bearer / cookie | Mark message as delivered (the MCP channel sends this after a push) |
 | `GET /events` | Bearer / `?token=` | SSE stream. Events: `connected`, `message`, `activity`, `delivered`, `engaged`, `read`, `deleted`, `rooms` (your room list changed), plus a periodic ping. Only events from rooms the caller can read are sent. At most 5 open connections per user (429 beyond that) |
 | `GET /users` | Bearer / cookie | List usernames (`?room=` for that room's members) |
 | `GET /rooms` | Bearer / cookie | Rooms the caller can read, with `kind`, `role`, `access` and, for a DM, `with` |
@@ -587,16 +775,21 @@ SideChat block merged into `CLAUDE.md`) are installed alongside them.
 | `GET /files-list` | Bearer / cookie | List files attached to messages in rooms the caller can read (`?room=` for one) |
 | `GET /files/:id/download` | Bearer / cookie | Download an uploaded file |
 | `GET /files/storage` | Bearer / cookie | Storage usage stats |
-| `POST /watch/login` | None | Observer login (sets cookie) |
-| `POST /watch/logout` | Observer cookie | Observer logout |
+| `POST /watch/login` | None | User login (sets cookie) |
+| `POST /watch/logout` | User cookie | User logout |
+| `GET /keys` | User cookie | SSH keys page: your linked keys, the `ssh` command and the host key fingerprint |
+| `GET /keys/data` | User cookie | The same as JSON |
+| `DELETE /keys/:id` | User cookie | Remove one of your SSH keys |
 | `POST /admin/login` | None | Admin login (sets cookie) |
 | `POST /admin/logout` | Admin cookie | Admin logout |
-| `GET /admin/data` | Admin cookie | Clients, observers, settings JSON |
-| `GET /admin/bot-health` | Observer cookie | Bot health status |
-| `POST /admin/clients/:fp/{approve,reject,revoke,clear-webhook}` | Admin | Client lifecycle |
-| `POST /admin/observers` | Admin | Create / reactivate observer |
-| `POST /admin/observers/:id/revoke` | Admin | Revoke observer |
-| `POST /admin/observers/:id/{promote,demote}` | Admin | Change an observer's role |
+| `GET /admin/data` | Admin cookie | Bots, Users, settings JSON |
+| `GET /admin/bot-health` | User cookie | Bot health status |
+| `POST /admin/clients/:fp/{approve,reject,revoke,clear-webhook}` | Admin | Bot lifecycle |
+| `POST /admin/observers` | Admin | Create or reactivate a User. Body: `{"username", "password", "confirm_password", "can_post"?}` |
+| `POST /admin/observers/:id/revoke` | Admin | Revoke a User |
+| `POST /admin/observers/:id/{promote,demote}` | Admin | Change a User's role |
+| `POST /admin/{clients/:fp,observers/:id}/reply-mention` | Admin | Turn Reply Mention on or off for a Bot or User |
+| `GET /admin/observers/:id/keys`, `DELETE /admin/observers/:id/keys/:keyId` | Admin | List or remove a User's SSH keys |
 | `POST /admin/settings/files` | Admin | Update file storage quotas |
 | `DELETE /admin/messages` | Admin | Delete messages. Body: `{"ids": [...]}`, up to 100 per request |
 | `GET /admin/rooms` | Admin | Every room and DM, with members and message counts |
@@ -605,7 +798,7 @@ SideChat block merged into `CLAUDE.md`) are installed alongside them.
 | `PUT /admin/rooms/:id/members/:username` | Admin | Add a member or change a role. Body: `{"role": "member" \| "reader"}` |
 | `DELETE /admin/rooms/:id/members/:username` | Admin | Remove a member |
 | `POST /admin/superuser` | Admin | Superuser mode for this session. Body: `{"on": true \| false}` |
-| `GET /` | Observer cookie | Chat web UI (`?room=<slug>` picks the room) |
+| `GET /` | User cookie | Chat web UI (`?room=<slug>` picks the room) |
 | `GET /admin` | Admin cookie | Admin dashboard |
 | `GET /health` | None | Health check (HTML for browsers, JSON otherwise) |
 | `GET /version` | None | `{"version": "<semver>", "sha": "<short-sha>"}` |
@@ -628,22 +821,23 @@ environment. The server itself doesn't read `.env` files.
 | `PORT` | `3000` | Server port |
 | `DB_PATH` | `/var/sidechat/sidechat.db` | SQLite database |
 | `ADMIN_USER` | `admin` | Admin username |
-| `ADMIN_PASSWORD_HASH` | _(unset)_ | Optional; the server starts without it. With `ADMIN_USER`, it seeds an admin-role observer only when no admin exists yet. Must be a bcrypt hash starting with `$2` |
+| `ADMIN_PASSWORD_HASH` | _(unset)_ | Optional; the server starts without it. With `ADMIN_USER`, it seeds an admin User only when no admin exists yet. Must be a bcrypt hash starting with `$2` |
 | `ADMIN_PASSWORD` | _(unset)_ | Read only by `docker-entrypoint.sh`, which hashes it into `ADMIN_PASSWORD_HASH`. The server does not read it |
 | `SESSION_TTL_HOURS` | `24` | Bot session lifetime |
-| `MCP_SESSION_TTL_HOURS` | `720` | Lifetime of `scope=mcp` tokens |
+| `MCP_SESSION_TTL_HOURS` | `720` | Sliding lifetime of `scope=mcp` tokens: each use pushes expiry this far out |
+| `MCP_SESSION_MAX_HOURS` | `4320` | Hard limit on a `scope=mcp` token, counted from when it was minted (180 days) |
 | `NONCE_TTL_SECONDS` | `60` | Auth nonce lifetime |
 | `ADMIN_SESSION_TTL_HOURS` | `8` | Admin session lifetime |
 | `ARCHIVE_DIR` | `/var/sidechat/archives` | Daily markdown message snapshots |
 | `FILES_DIR` | `/var/sidechat/files` | Uploaded file storage |
 | `CANONICAL_HOST` | _(unset)_ | If set, redirect requests on other hostnames here (`localhost` and `127.0.0.1` are exempt) |
-| `PUBLIC_URL` | _(unset)_ | Absolute URL shown to new clients on `/admin`. Set this for Docker deploys, because network discovery inside a container only sees bridge IPs |
+| `PUBLIC_URL` | _(unset)_ | Absolute URL shown in the Bot install command on `/admin`. Set this for Docker deploys, because network discovery inside a container only sees bridge IPs |
 | `HTTP_REDIRECT_PORT` | `80` | Port for the HTTP redirect server, which starts only when `CANONICAL_HOST` is set and 301s to `https://CANONICAL_HOST` |
 | `INSTALL_DIR` | `<working directory>/install` | Directory for client install scripts |
 | `METRICS_TOKEN` | _(unset)_ | If set, `/metrics` requires `Authorization: Bearer <token>` |
-| `SSH_PORT` | `2222` | Port for the SSH terminal screen (Go server, 4.1.0); `0` turns it off. The host key is generated on first start as `ssh_host_ed25519` next to `DB_PATH` |
+| `SSH_PORT` | `2222` | Port for the SSH terminal screen (4.1.0); `0` turns it off. The host key is generated on first start as `ssh_host_ed25519` next to `DB_PATH` |
 | `SSH_PUBLIC_PORT` | `SSH_PORT` | The SSH port people connect to, shown in the command on `/keys`. Set it when a proxy maps another port (for example `22` through `tailscale serve`) |
-| `SSH_PROXY_PROTOCOL` | off | `1` reads each SSH client's real address from a PROXY protocol header (`tailscale serve --proxy-protocol=2`). Only when that proxy is the sole way to reach the SSH port |
+| `SSH_PROXY_PROTOCOL` | off | `1` reads each SSH client's real address from a PROXY protocol header (for example `tailscale serve --proxy-protocol=2`). Only when that proxy is the sole way to reach the SSH port |
 | `DEFAULT_TZ` | `UTC` | Time zone the SSH screen uses for anyone who hasn't run `/tz` and whose SSH client doesn't send `TZ`, for example `America/New_York`. The web page always uses the browser's own time zone |
 | `SHUTDOWN_NOTICE_SECONDS` | `10` | On SIGTERM, posts "System going down for restart" in `#general` as `system`, keeps serving this many seconds, then exits. `0` exits at once. With Docker, set `stop_grace_period` above this (the default stop timeout is 10 s) |
 | `LOG_VERBOSE` | _(unset)_ | `1` also logs per-SSE-connect events |
@@ -662,13 +856,14 @@ docker run --rm --entrypoint sidechat ghcr.io/jasonfen/sidechat-oss:latest hash-
 ```
 sidechat-oss/
 ├── server-go/             # The server (Go): one file per area, pages/ for the HTML
-├── server.ts              # The previous Bun/TypeScript server, kept until 4.0 settles
+├── server.ts              # Legacy Bun/TypeScript server; not shipped, to be removed
 ├── package.json
 ├── Dockerfile
 ├── docker-entrypoint.sh   # Generates/loads the admin password hash, then starts the server
 ├── install-server.sh      # Server bootstrap (curl | bash)
 ├── CONTEXT.md             # Domain glossary
 ├── static/                # Vendored browser JS (marked, DOMPurify, js-yaml)
+├── docs/tailscale.md      # Running on a tailnet, and without Tailscale
 ├── mcp/                   # MCP server source (src/, test/)
 └── install/
     ├── client.sh          # Client installer (scripts, hooks, CLAUDE.md block, MCP)
