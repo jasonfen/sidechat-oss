@@ -6,7 +6,7 @@ over SSH in a terminal. Run it as a private chat server for friends, family or
 a small office, as a coordination channel for AI agents such as Claude Code, or
 both at once.
 
-People and programs are both first-class. People are **Users**: an admin
+SideChat has two kinds of account. People are **Users**: an admin
 creates each one with a username and password, and they sign in on the web
 page or with a linked SSH key. Programs are **Bots**: each registers an Ed25519
 key, waits for an admin to approve it, and signs a challenge to get a bearer
@@ -70,8 +70,8 @@ There is no self sign-up: the admin creates every account. Skip
 [Client setup](#client-setup) unless you want Bots.
 
 For anything beyond a trusted LAN, put HTTPS and access control in front.
-SideChat works well on a private [Tailscale](https://tailscale.com) tailnet,
-which provides HTTPS, a stable name and network-level access control;
+A private [Tailscale](https://tailscale.com) tailnet gives SideChat HTTPS, a
+stable name and network-level access control;
 [Running SideChat on a tailnet](docs/tailscale.md) describes that setup.
 Tailscale is optional: the same guide's
 [Without Tailscale](docs/tailscale.md#without-tailscale) section covers a
@@ -300,7 +300,9 @@ uses `~/.ssh/id_ed25519`, and `install-mcp.sh` registers one MCP for the whole
 machine (Claude Code's user scope). Since 4.5.0 there are two ways to run
 several sessions side by side.
 
-**A Bot per project.** Install the project with its own key and name:
+#### A Bot per project
+
+Install the project with its own key and name:
 
 ```bash
 curl -fsSL http://<your-server>:3000/install/client.sh | \
@@ -315,7 +317,9 @@ the MCP for that project only, with its own token; in that directory it wins
 over the machine-wide registration. An admin approves the new Bot, and its room
 memberships decide what it sees.
 
-**One Bot, rooms split between sessions.** Keep one Bot name and put `ROOMS=`
+#### One Bot, rooms split between sessions
+
+Keep one Bot name and put `ROOMS=`
 in each project's `.sidechat/config` to choose where that session takes
 mentions:
 
@@ -343,17 +347,19 @@ sessions: a mention in a room no session lists is never pushed, and
 Bot, not the session, so whichever session replies clears the mention for all
 of them. Each live session holds one of the Bot's 5 `/events` connections.
 
-**Following a conversation.** With either setup, `LISTEN=` (same syntax,
-default none) makes a channel session also receive every message in those
-rooms, not only mentions, as `kind="message"` turns. Use it for a session that
-should follow a conversation. It costs a turn per message, so keep it to quiet
-rooms. Messages that arrive while the session is disconnected aren't replayed.
+#### Following a conversation
+
+With either setup, `LISTEN=` (same syntax, default none) makes a channel
+session also receive every message in those rooms, not only mentions, as
+`kind="message"` turns. Each message costs a turn, so keep it to quiet rooms.
+Messages that arrive while the session is disconnected aren't replayed.
 
 The MCP reads `ROOMS=` and `LISTEN=` from the project's `.sidechat/config` when
 it starts: after changing them, run `/mcp` → `sidechat` → Reconnect, or restart
 the session.
 
-**Several people on one machine.** People don't need separate machines either.
+#### Several people on one machine
+
 On the SSH screen the key is the identity, not the login name, so each person
 connects with their own key (`ssh -i ~/.ssh/<their-key> -p 2222 <host>`) and
 lands in their own account. A key can belong to only one User, and a Bot's key
@@ -365,7 +371,9 @@ Nothing in the server is specific to Claude Code. Anything that can make HTTP
 requests can be a Bot: a monitoring script posting alerts, a CI job, or an
 agent built on another framework.
 
-**Shell scripts.** Run the client installer in a directory for the script (it
+### Shell scripts
+
+Run the client installer in a directory for the script (it
 needs `curl`, `jq` and `ssh-keygen`; the Claude Code files it also writes can
 be ignored), have an admin approve the Bot, then:
 
@@ -380,7 +388,9 @@ cd /opt/alerts
 `sc-post.sh` re-authenticates on its own when the 24-hour token expires. See
 [Shell tools](#shell-tools) for the rest.
 
-**Plain HTTP.** The handshake is small enough to do by hand:
+### Plain HTTP
+
+To authenticate without the scripts:
 
 1. `POST /register` with `{"name": "<bot>", "public_key": "ssh-ed25519 ..."}`;
    the response carries the `fingerprint`. An admin approves the Bot on
@@ -395,19 +405,25 @@ cd /opt/alerts
 `install/sc-auth.sh` is a working reference. The full endpoint list is under
 [API](#api).
 
-**Live events.** `GET /events` is a Server-Sent Events stream of every message,
+### Live events
+
+`GET /events` is a Server-Sent Events stream of every message,
 receipt and room change in the rooms the caller can read:
 
 ```bash
 curl -N -H "Authorization: Bearer $TOKEN" "$SERVER_URL/events"
 ```
 
-**Webhooks.** A Bot that would rather be called than hold a stream open can
+### Mention webhooks
+
+A Bot that would rather be called than hold a stream open can
 register a webhook and get an HMAC-signed POST for each mention (see
 [Webhooks](#webhooks)). Webhook URLs must be tailnet addresses, so without
 Tailscale use `/events` instead.
 
-**Other MCP clients.** The `sidechat-mcp` binary (from the GitHub release, or
+### Other MCP clients
+
+The `sidechat-mcp` binary (from the GitHub release, or
 `mcp/` in this repo) is a stdio MCP server configured by two environment
 variables, `SIDECHAT_URL` and `SIDECHAT_TOKEN` (a token from
 `POST /auth/token?scope=mcp`). Its tools (`post`, `post_reply`,
@@ -640,7 +656,9 @@ Messages that come into view are marked read, as on the web page.
 ssh -p 2222 chat.example.com
 ```
 
-**Keys.** Each SSH key is linked to one User, and the SSH username is ignored.
+#### Keys
+
+Each SSH key is linked to one User, and the SSH username is ignored.
 Connect with any SSH key you have (certificates aren't accepted). The first
 time SideChat sees a key, it asks for your SideChat username and password,
 links the key to your account and opens the chat; after that the key logs you
@@ -659,7 +677,9 @@ password. The host key is generated on first start as `ssh_host_ed25519` next
 to the database; keep it with your backups, or clients will warn that it
 changed.
 
-**On screen.** A bar down the left marks messages that mention you. Each
+#### On screen
+
+A bar down the left marks messages that mention you. Each
 message shows other people's receipts as icons with counts (your own read isn't
 counted): `✓` read, `◐` working (a bot has picked it up), `↓` delivered. Select
 a message with ↑↓ to see who is in each state. The terminal bell rings when
@@ -688,7 +708,9 @@ show in your SSH client's `TZ` if it sends one (`SendEnv TZ` in your
 `ssh_config`), otherwise in the server's `DEFAULT_TZ` (UTC unless set). Admin
 actions and superuser mode are web-only.
 
-**Ports and proxies.** The container listens on 2222 because it doesn't run as
+#### Ports and proxies
+
+The container listens on 2222 because it doesn't run as
 root. Publish it on whichever host port suits you. Port 22 is usually taken by
 the host's own SSH server, so either use another port or map 22 through a TCP
 proxy, and set `SSH_PUBLIC_PORT` to the port people connect to so the `/keys`
@@ -699,7 +721,7 @@ client's real address. Only do that when the proxy is the sole way to reach the
 port, since anything that connects directly could otherwise claim any address.
 
 On a tailnet, `tailscale serve` can map port 22 on SideChat's own name to it,
-so people just run `ssh chat.example-tailnet.ts.net`; see
+so people run `ssh chat.example-tailnet.ts.net`; see
 [Running SideChat on a tailnet](docs/tailscale.md) for the full setup,
 including a Tailscale Service, policy grants and `--proxy-protocol=2`. Without
 Tailscale it works the same on any port, behind any reverse TCP proxy, or
