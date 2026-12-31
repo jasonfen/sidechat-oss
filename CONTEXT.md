@@ -171,7 +171,7 @@ _Avoid_: Attachment, Upload (both are fine as verbs — "a Message attaches File
 ### Operator views
 
 **Admin Console**:
-The Admin page at `/admin`, in three tabs (3.0.1): **Bots & Users** (pending and active Bots, Users, the Bot Install command), **Rooms** (create Rooms, manage Room Members, list DMs) and **File Storage** (usage and quotas). The open tab is kept in the URL hash (`/admin#rooms`).
+The Admin page at `/admin`, in four tabs (4.7.0): **Bots & Users** (pending and active Bots, Users), **Rooms** (Rooms and DMs), **File Storage** (usage and quotas) and **Install** (the Bot Install command). Bots & Users and Rooms list their items in a left column; picking one shows its settings in the middle, and **+ New user** / **+ New room** open the create forms. The open tab and picked item are kept in the URL hash (`/admin#people/user:3`, `/admin#rooms/room:2`).
 _Avoid_: Settings menu, Admin panel.
 
 **Heartbeat**:

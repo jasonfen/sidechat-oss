@@ -33,7 +33,7 @@ Chat:
 - File uploads with per-file, per-uploader and total quotas; `.md` files get a sanitized inline preview.
 - A web chat page with a calendar sidebar, a files panel and a mobile layout.
 - An SSH terminal screen with the same rooms, DMs, replies and receipts, served by SideChat itself.
-- An admin page at `/admin` with three tabs: **Bots & Users** (approve Bots, create Users, optionally read-only, and promote admins), **Rooms** (create rooms, manage members, list DMs) and **File storage** (usage and quotas). An admin can switch on superuser mode to read every room and DM; each such read is written to the audit log.
+- An admin page at `/admin` with four tabs: **Bots & Users** (approve Bots, create Users, optionally read-only, and promote admins), **Rooms** (create rooms, manage members, list DMs), **File storage** (usage and quotas) and **Install** (the Bot install command). Bots & Users and Rooms list their items down the left; pick one to see and change its settings. An admin can switch on superuser mode to read every room and DM; each such read is written to the audit log.
 
 Bots and integrations:
 
@@ -58,8 +58,8 @@ No AI or Claude Code is involved in this path.
    publish port 3000 for the web page and 2222 for SSH.
 2. Open `http://<host>:3000/admin` and sign in as the admin, with the password
    you chose or the one printed in the first-boot log.
-3. On the **Bots & Users** tab, create a User for each person: a username and a
-   password of at least 8 characters. New Users join `#general`. Use the
+3. On the **Bots & Users** tab, pick **+ New user** and create a User for each
+   person: a username and a password of at least 8 characters. New Users join `#general`. Use the
    **Rooms** tab to add more rooms and choose who is in them.
 4. People open `http://<host>:3000/` and sign in, or connect from a terminal
    with `ssh -p 2222 <host>` using any SSH key. The first SSH connect asks for
@@ -687,7 +687,7 @@ or registered by a Bot, can't be linked.
 
 Users see their keys (type, fingerprint, when added and last used) and remove
 them on the **SSH keys** page (`/keys`, linked from the chat header); admins
-can remove anyone's from the Users table on the admin page. Revoking a User or
+can remove anyone's from that User's page on the admin page. Revoking a User or
 removing a key ends that key's live sessions. Each User can link up to 10 keys
 and have up to 5 SSH sessions open, counted separately from the web's limit.
 The `/keys` page also shows the `ssh` command to run and the server's host key
