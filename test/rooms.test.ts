@@ -54,7 +54,7 @@ function seed() {
   db.run("INSERT INTO observer_sessions (token, observer_id, created_at, expires_at) VALUES (?, (SELECT id FROM observers WHERE username='boss'), ?, ?)", [T.boss, now, far]);
   db.run("INSERT INTO messages (id, timestamp, sender, content, mentions) VALUES (1, ?, 'bot1', 'old one', '[]'), (2, ?, 'bot2', 'old two', '[]')", [now, now]);
   db.run("DELETE FROM room_members"); db.run("DELETE FROM rooms");
-  db.run("DELETE FROM settings WHERE key = 'migration_markers.rooms_v2_9_0'");
+  db.run("DELETE FROM settings WHERE key IN ('migration_markers.rooms_v2_9_0', 'migration_markers.token_hash_v4_6_0')"); // raw tokens: the next boot hashes them (4.6.0)
   db.close();
 }
 

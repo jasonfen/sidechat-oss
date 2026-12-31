@@ -573,7 +573,7 @@ describe("user and admin sessions", () => {
     expect((await call("GET", "/messages", cookie(tok))).status).toBe(200);
     const { Database } = await import("bun:sqlite");
     const d = new Database(join(dir, "main", "sidechat.db"));
-    d.run("UPDATE observer_sessions SET expires_at = '2000-01-01T00:00:00.000Z' WHERE token = ?", [tok]);
+    d.run("UPDATE observer_sessions SET expires_at = '2000-01-01T00:00:00.000Z' WHERE token = ?", [new Bun.CryptoHasher("sha256").update(tok).digest("hex")]); // stored hashed since 4.6.0
     d.close();
     expect((await call("GET", "/messages", cookie(tok))).status).toBe(401);
     expect((await call("GET", "/messages", bearer(tok))).status).toBe(401);
