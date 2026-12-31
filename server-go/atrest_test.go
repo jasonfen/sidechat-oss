@@ -37,9 +37,16 @@ func TestDataEncryption(t *testing.T) {
 		t.Fatalf("keyless start changed data: %v", err)
 	}
 
+	mustExec("PRAGMA wal_checkpoint(TRUNCATE)") // plaintext now sits in the main file, as on a long-running server
 	key(k1)
 	if err := prepareDataEncryption(); err != nil {
 		t.Fatal(err)
+	}
+	dbFile := mustRow("PRAGMA database_list").Str("file")
+	raw, _ := os.ReadFile(dbFile)
+	wal, _ := os.ReadFile(dbFile + "-wal")
+	if len(raw) == 0 || bytes.Contains(append(raw, wal...), []byte("hello secret")) {
+		t.Error("plaintext still in the database file after encrypting")
 	}
 	for _, r := range mustRows("SELECT content FROM messages") {
 		if !strings.HasPrefix(r.Str("content"), encPrefix) || strings.Contains(r.Str("content"), "secret") {

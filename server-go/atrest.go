@@ -145,10 +145,27 @@ func prepareDataEncryption() error {
 		mustExec("INSERT INTO settings (key, value) VALUES (?, ?)", dataKeyCheckKey, encField("sidechat"))
 	}
 	n, err := recodeData(true)
+	if err != nil {
+		return err
+	}
 	if n > 0 {
 		fmt.Printf("[at-rest] encrypted %d values\n", n)
 	}
-	return err
+	// Rewriting a row leaves its old plaintext in the page's unused space
+	// until SQLite reuses it: compact the file. Once per encryption pass,
+	// and once for databases 4.6.0/4.6.1 encrypted without it.
+	const vacuumed = "migration_markers.atrest_vacuum_v4_6_2"
+	if n > 0 || mustRow("SELECT 1 FROM settings WHERE key = ?", vacuumed) == nil {
+		if _, err = db.Exec("VACUUM"); err == nil {
+			_, err = db.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		}
+		if err != nil {
+			return err
+		}
+		mustExec("INSERT OR IGNORE INTO settings (key, value) VALUES (?, '1')", vacuumed)
+		fmt.Println("[at-rest] compacted the database")
+	}
+	return nil
 }
 
 // recodeData encrypts (or decrypts) every message, webhook secret and file
