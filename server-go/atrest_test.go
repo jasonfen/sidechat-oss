@@ -16,7 +16,7 @@ func TestDataEncryption(t *testing.T) {
 	roomsTestDB(t)
 	cfg.FilesDir = t.TempDir()
 	t.Cleanup(func() { dataAEAD = nil })
-	mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, room_id) VALUES (1, ?, 'alice', 'hello secret', '[]', 1), (2, ?, 'alice', 'enc1:typed by a person', '[]', 1)", nowISO(), nowISO())
+	mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, room_id) VALUES (1, ?, 'alice', 'hello secret', '[]', 1), (2, ?, 'alice', 'enc1:typed by a person', '[]', 1), (-5, ?, 'alice', 'imported before id 1', '[]', 1)", nowISO(), nowISO(), nowISO())
 	mustExec("UPDATE clients SET webhook_secret = 'hook-secret' WHERE name = 'bot1'")
 	mustExec("INSERT INTO files (id, filename, stored_name, size, uploader, uploaded_at) VALUES ('f1', 'a.txt', 'f1.txt', 9, 'bot1', ?)", nowISO())
 	os.WriteFile(cfg.FilesDir+"/f1.txt", []byte("file body"), 0o600)
@@ -63,8 +63,8 @@ func TestDataEncryption(t *testing.T) {
 		t.Errorf("orphan file left plaintext: %q", b)
 	}
 	msgs := dbRowsToMessages(mustRows("SELECT " + MSG_COLS + " FROM messages ORDER BY id"))
-	if msgs[0].Get("content") != "hello secret" || msgs[1].Get("content") != "enc1:typed by a person" {
-		t.Errorf("read back %v / %v", msgs[0].Get("content"), msgs[1].Get("content"))
+	if msgs[0].Get("content") != "imported before id 1" || msgs[1].Get("content") != "hello secret" || msgs[2].Get("content") != "enc1:typed by a person" {
+		t.Errorf("read back %v / %v / %v", msgs[0].Get("content"), msgs[1].Get("content"), msgs[2].Get("content"))
 	}
 	if decField(mustRow("SELECT webhook_secret FROM clients WHERE name = 'bot1'").Str("webhook_secret")) != "hook-secret" {
 		t.Error("webhook secret does not decrypt")

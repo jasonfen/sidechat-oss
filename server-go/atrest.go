@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 )
@@ -180,7 +181,7 @@ func recodeData(encrypt bool) (int, error) {
 	}
 	total := 0
 	for _, t := range []struct{ table, col string }{{"messages", "content"}, {"clients", "webhook_secret"}} {
-		last := int64(-1)
+		last := int64(math.MinInt64) // ids can be negative (history imported before id 1)
 		for {
 			rows := mustRows(fmt.Sprintf("SELECT id, %s AS v FROM %s WHERE id > ? AND %s IS NOT NULL ORDER BY id LIMIT 500", t.col, t.table, t.col), last)
 			if len(rows) == 0 {
