@@ -1,6 +1,6 @@
 {
   "name": "sidechat",
-  "version": "4.6.3",
+  "version": "4.7.0",
   "module": "server.ts",
   "scripts": {
     "start": "bun run server.ts",

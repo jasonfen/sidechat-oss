@@ -27,7 +27,7 @@
   #header .nav a:hover { text-decoration: underline; }
   .btn-logout { background: none; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; padding: 4px 12px; font-family: inherit; font-size: 12px; cursor: pointer; }
   .btn-logout:hover { border-color: #8b949e; }
-  .container { max-width: 960px; margin: 0 auto; padding: 24px 16px; }
+  .container { max-width: 1160px; margin: 0 auto; padding: 24px 16px; }
   .section { margin-bottom: 32px; }
   .section h2 { font-size: 14px; font-weight: 600; color: #e6edf3; margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
   .section h2 .count { color: #484f58; font-weight: 400; }
@@ -42,7 +42,8 @@
   .badge.revoked { background: #3d1a1a; color: #f85149; }
   .badge.role-admin { background: #1f2d4a; color: #79c0ff; }
   .badge.role-observer { background: #21262d; color: #8b949e; }
-  .btn { padding: 4px 12px; border-radius: 6px; font-family: inherit; font-size: 12px; cursor: pointer; border: 1px solid; }
+  .btn { padding: 4px 12px; border-radius: 6px; font-family: inherit; font-size: 12px; cursor: pointer; border: 1px solid #30363d; background: none; color: #c9d1d9; }
+  .btn:hover { border-color: #8b949e; }
   .btn-approve { background: #238636; border-color: #2ea043; color: #fff; }
   .btn-approve:hover { background: #2ea043; }
   .btn-reject { background: none; border-color: #30363d; color: #c9d1d9; }
@@ -74,6 +75,26 @@
   .tabs button:hover { color: #c9d1d9; }
   .tabs button[aria-selected="true"] { color: #e6edf3; border-bottom-color: #f78166; }
   .tab-panel[hidden] { display: none; }
+  .split { display: flex; gap: 24px; align-items: flex-start; }
+  .side { width: 230px; flex-shrink: 0; border-right: 1px solid #21262d; padding-right: 12px; }
+  .side h3 { font-size: 11px; color: #484f58; text-transform: uppercase; letter-spacing: 0.5px; margin: 14px 0 4px 10px; font-weight: 600; }
+  .side h3:first-child { margin-top: 0; }
+  .side .item { display: block; width: 100%; text-align: left; background: none; border: none; border-radius: 6px; color: #c9d1d9; padding: 6px 10px; font-family: inherit; font-size: 13px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side .item:hover { background: #161b22; }
+  .side .item[aria-selected="true"] { background: #1f2d4a; color: #e6edf3; }
+  .side .item.new { color: #3fb950; }
+  .side .item .sub { color: #6e7681; font-size: 11px; margin-left: 4px; }
+  .detail { flex: 1; min-width: 0; }
+  .detail h2 { font-size: 16px; font-weight: 600; color: #e6edf3; margin-bottom: 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .detail h4 { font-size: 11px; color: #484f58; text-transform: uppercase; letter-spacing: 0.5px; margin: 20px 0 8px; font-weight: 600; }
+  .kv { display: grid; grid-template-columns: 150px 1fr; gap: 8px 16px; margin: 14px 0; font-size: 13px; align-items: center; }
+  .kv .k { color: #8b949e; font-size: 12px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+  @media (max-width: 720px) {
+    .split { flex-direction: column; }
+    .side { width: 100%; border-right: none; border-bottom: 1px solid #21262d; padding: 0 0 12px; }
+    .kv { grid-template-columns: 110px 1fr; }
+  }
 </style>
 </head>
 <body>
@@ -90,37 +111,44 @@
     <button role="tab" data-tab="people" aria-selected="true">Bots &amp; Users</button>
     <button role="tab" data-tab="rooms" aria-selected="false">Rooms</button>
     <button role="tab" data-tab="files" aria-selected="false">File Storage</button>
+    <button role="tab" data-tab="install" aria-selected="false">Install</button>
   </div>
   <div class="tab-panel" id="tab-people" role="tabpanel">
-  <div class="section" id="sec-pending"><h2>Pending Bots <span class="count" id="pending-count"></span></h2><div id="pending-body"></div></div>
-  <div class="section" id="sec-active"><h2>Active Bots <span class="count" id="active-count"></span></h2><div id="active-body"></div></div>
-  <div class="section" id="sec-observers">
-    <h2>Users <span class="count" id="obs-count"></span></h2>
-    <div class="create-form" id="create-obs-form">
-      <div class="field"><label>Username</label><input id="obs-user" type="text" /></div>
-      <div class="field"><label>Password</label><input id="obs-pass" type="password" /></div>
-      <div class="field"><label>Confirm</label><input id="obs-confirm" type="password" /></div>
-      <div class="field"><label>Can Post</label><select id="obs-can-post"><option value="true" selected>Yes</option><option value="false">No</option></select></div>
-      <button class="btn-create" id="obs-create-btn">Create User</button>
+    <div class="split">
+      <nav class="side" id="people-side" aria-label="Bots and users"><div class="empty">Loading...</div></nav>
+      <div class="detail">
+        <div id="people-detail"></div>
+        <div id="new-user-panel" hidden>
+          <h2>New user</h2>
+          <div class="dim" style="margin-bottom:14px">A person who signs in to the chat page with a username and password.</div>
+          <div class="create-form">
+            <div class="field"><label>Username</label><input id="obs-user" type="text" /></div>
+            <div class="field"><label>Password</label><input id="obs-pass" type="password" /></div>
+            <div class="field"><label>Confirm</label><input id="obs-confirm" type="password" /></div>
+            <div class="field"><label>Can Post</label><select id="obs-can-post"><option value="true" selected>Yes</option><option value="false">No</option></select></div>
+            <button class="btn-create" id="obs-create-btn">Create User</button>
+          </div>
+        </div>
+      </div>
     </div>
-    <div id="obs-body"></div>
-  </div>
-  <div class="section" id="sec-install">
-    <h2>Bot Install</h2>
-    <div id="install-body" class="empty">Loading...</div>
-  </div>
   </div>
   <div class="tab-panel" id="tab-rooms" role="tabpanel" hidden>
-  <div class="section" id="sec-rooms">
-    <h2>Rooms <span class="count" id="rooms-count"></span></h2>
-    <div class="create-form" id="create-room-form">
-      <div class="field"><label>Slug</label><input id="room-slug" type="text" placeholder="ops" /></div>
-      <div class="field"><label>Name</label><input id="room-name" type="text" /></div>
-      <div class="field"><label>Topic</label><input id="room-topic" type="text" /></div>
-      <button class="btn-create" id="room-create-btn">Create Room</button>
+    <div class="split">
+      <nav class="side" id="rooms-side" aria-label="Rooms"><div class="empty">Loading...</div></nav>
+      <div class="detail">
+        <div id="room-detail"></div>
+        <div id="new-room-panel" hidden>
+          <h2>New room</h2>
+          <div class="dim" style="margin-bottom:14px">Only the members you add can see a room.</div>
+          <div class="create-form">
+            <div class="field"><label>Slug</label><input id="room-slug" type="text" placeholder="ops" /></div>
+            <div class="field"><label>Name</label><input id="room-name" type="text" /></div>
+            <div class="field"><label>Topic</label><input id="room-topic" type="text" /></div>
+            <button class="btn-create" id="room-create-btn">Create Room</button>
+          </div>
+        </div>
+      </div>
     </div>
-    <div id="rooms-body"></div>
-  </div>
   </div>
   <div class="tab-panel" id="tab-files" role="tabpanel" hidden>
   <div class="section" id="sec-files">
@@ -133,21 +161,43 @@
     </div>
   </div>
   </div>
+  <div class="tab-panel" id="tab-install" role="tabpanel" hidden>
+  <div class="section" id="sec-install">
+    <h2>Bot Install</h2>
+    <div class="dim" style="margin-bottom:12px">Run one of these on the bot's machine. The bot then shows up under Pending bots for you to approve.</div>
+    <div id="install-body" class="empty">Loading...</div>
+  </div>
+  </div>
 </div>
 <div class="toast" id="toast"></div>
 <script nonce="{{.Nonce}}">
 (function() {
+  var SERVER_VERSION_FOR_UI = '{{.Version}}';
+  var SERVER_SHA_FOR_UI = '{{.SHA}}';
+  function $(id) { return document.getElementById(id); }
+
+  // Tabs, and the item picked in each tab's left list, live in the URL hash:
+  // #people/user:3, #rooms/room:2, #files, #install.
+  var TABS = ['people', 'rooms', 'files', 'install'];
+  var tab = 'people';
+  var sel = { people: '', rooms: '' };
+  function parseHash() {
+    var h = decodeURIComponent(location.hash.slice(1)), i = h.indexOf('/');
+    var t = i < 0 ? h : h.slice(0, i);
+    tab = TABS.indexOf(t) >= 0 ? t : 'people';
+    if (i >= 0 && sel.hasOwnProperty(tab)) sel[tab] = h.slice(i + 1);
+  }
+  function setHash() { history.replaceState(null, '', '#' + tab + (sel[tab] ? '/' + sel[tab] : '')); }
   function showTab(name) {
-    if (!document.getElementById('tab-' + name)) name = 'people';
+    tab = name;
     document.querySelectorAll('.tabs button').forEach(function(b) { b.setAttribute('aria-selected', String(b.dataset.tab === name)); });
     document.querySelectorAll('.tab-panel').forEach(function(p) { p.hidden = p.id !== 'tab-' + name; });
   }
   document.querySelectorAll('.tabs button').forEach(function(b) {
-    b.addEventListener('click', function() { history.replaceState(null, '', '#' + b.dataset.tab); showTab(b.dataset.tab); });
+    b.addEventListener('click', function() { showTab(b.dataset.tab); setHash(); });
   });
-  showTab(location.hash.slice(1));
-  var SERVER_VERSION_FOR_UI = '{{.Version}}';
-  var SERVER_SHA_FOR_UI = '{{.SHA}}';
+  parseHash(); showTab(tab);
+
   function relTime(iso) {
     if (!iso) return '<span class="dim">never</span>';
     var d = new Date(iso);
@@ -159,7 +209,7 @@
   }
   function esc(s) { var d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
   function toast(msg, type) {
-    var t = document.getElementById('toast');
+    var t = $('toast');
     t.textContent = msg;
     t.className = 'toast ' + (type || 'ok');
     t.style.display = 'block';
@@ -171,148 +221,265 @@
       .then(function(d) { if (d) { toast(JSON.stringify(d)); if (cb) cb(); } })
       .catch(function(e) { toast(e.message, 'error'); });
   }
-
-  function renderPending(clients) {
-    document.getElementById('pending-count').textContent = '(' + clients.length + ')';
-    if (!clients.length) { document.getElementById('pending-body').innerHTML = '<div class="empty">No pending bots</div>'; return; }
-    var html = '<table><tr><th>Name</th><th>Fingerprint</th><th>Source IP</th><th>Registered</th><th>Actions</th></tr>';
-    clients.forEach(function(c) {
-      html += '<tr><td>' + esc(c.name) + '</td><td class="fp">' + esc(c.fingerprint.slice(0,16)) + '&hellip;</td><td>' + esc(c.source_ip || '') + '</td><td>' + relTime(c.registered_at) + '</td>';
-      html += '<td><button class="btn btn-approve" data-admin-action="approve" data-fingerprint="' + esc(c.fingerprint) + '">Approve</button> ';
-      html += '<button class="btn btn-reject" data-admin-action="reject" data-fingerprint="' + esc(c.fingerprint) + '">Reject</button></td></tr>';
+  function api(method, url, body) {
+    return fetch(url, {
+      method: method,
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function(r) {
+      return r.json().then(function(d) { if (!r.ok) throw new Error(d.error || 'Failed'); return d; });
     });
-    html += '</table>';
-    document.getElementById('pending-body').innerHTML = html;
   }
 
-  function renderActive(clients) {
-    document.getElementById('active-count').textContent = '(' + clients.length + ')';
-    if (!clients.length) { document.getElementById('active-body').innerHTML = '<div class="empty">No active bots</div>'; return; }
-    var html = '<table><tr><th>Name</th><th>Fingerprint</th><th>Can Post</th><th>Last Seen</th><th>Last IP</th><th>Webhook</th><th>Version</th><th title="A reply to their message counts as a mention of them">Reply = mention</th><th>Actions</th></tr>';
-    clients.forEach(function(c) {
-      var ver = c.last_known_version || '';
-      var verBadge = '';
-      if (ver) {
-        var match = SERVER_VERSION_FOR_UI && ver === SERVER_VERSION_FOR_UI;
-        var tip = 'client: ' + ver + ' / server: ' + SERVER_VERSION_FOR_UI + ' (' + SERVER_SHA_FOR_UI + ')';
-        verBadge = '<span title="' + esc(tip) + '" style="color:' + (match ? '#3fb950' : '#f85149') + ';font-size:11px;">' + (match ? '● ' : '○ ') + esc(ver) + '</span>';
-      } else {
-        verBadge = '<span style="color:#484f58;font-style:italic;font-size:11px;">unknown</span>';
-      }
-      html += '<tr><td>' + esc(c.name) + '</td><td class="fp">' + esc(c.fingerprint.slice(0,16)) + '&hellip;</td><td>' + (c.can_post ? 'yes' : 'no') + '</td><td>' + relTime(c.last_seen) + '</td><td>' + esc(c.last_ip || '') + '</td>';
-      html += '<td>' + (c.webhook_url ? '<span class="fp" title="' + esc(c.webhook_url) + '">webhook</span> ' : '') + '</td>';
-      html += '<td>' + verBadge + '</td>';
-      html += '<td>' + replyMentionBtn(c.auto_mention_replies_to_me, 'reply-mention', 'data-fingerprint="' + esc(c.fingerprint) + '"') + '</td>';
-      html += '<td><button class="btn btn-revoke" data-admin-action="revoke" data-fingerprint="' + esc(c.fingerprint) + '">Revoke</button>';
-      if (c.webhook_url) html += ' <button class="btn" data-admin-action="clear-webhook" data-fingerprint="' + esc(c.fingerprint) + '">Clear Webhook</button>';
-      html += '</td></tr>';
+  // --- Left list + detail, shared by both tabs ---
+  // items: [{group, key, label, sub (HTML), cls, obj}] in display order.
+  function renderSide(el, items, cur) {
+    var html = '', group = null;
+    items.forEach(function(it) {
+      if (it.group !== group) { group = it.group; html += '<h3>' + esc(group) + '</h3>'; }
+      html += '<button class="item' + (it.cls ? ' ' + it.cls : '') + '" data-select="' + esc(it.key) + '" aria-selected="' + (it.key === cur) + '" title="' + esc(it.label) + '">' +
+        esc(it.label) + (it.sub ? '<span class="sub">' + it.sub + '</span>' : '') + '</button>';
     });
-    html += '</table>';
-    document.getElementById('active-body').innerHTML = html;
+    el.innerHTML = html;
   }
-
+  // The picked item, or else the first real one (not a "+ New" entry).
+  function pick(items, key) {
+    var i;
+    for (i = 0; i < items.length; i++) if (items[i].key === key) return items[i];
+    for (i = 0; i < items.length; i++) if (!items[i].cls) return items[i];
+    return items[items.length - 1];
+  }
+  // Redraw a detail panel only when its content changed, so a refresh
+  // doesn't reset a half-made choice in it.
+  var shown = {};
+  function setDetail(id, html) { if (shown[id] !== html) { $(id).innerHTML = html; shown[id] = html; } }
+  function kv(rows) {
+    return '<div class="kv">' + rows.map(function(r) { return '<div class="k">' + r[0] + '</div><div>' + r[1] + '</div>'; }).join('') + '</div>';
+  }
   // On/off toggle for "a reply to my message mentions me" (default on).
   function replyMentionBtn(v, action, idAttr) {
     var on = v !== 0;
     return '<button class="btn" title="Click to turn ' + (on ? 'off' : 'on') + '" data-admin-action="' + action + '" ' + idAttr + '>' + (on ? 'on' : 'off') + '</button>';
   }
 
-  var lastObservers = [];
-  function renderObservers(observers) {
-    lastObservers = observers;
-    // The 10 s refresh redraws this table: keep what's typed in the key forms.
-    var keep = {}, focused = document.activeElement && document.activeElement.id;
-    document.querySelectorAll('#obs-body input[id^="key-"]').forEach(function(i) { keep[i.id] = i.value; });
-    document.getElementById('obs-count').textContent = '(' + observers.length + ')';
-    if (!observers.length) { document.getElementById('obs-body').innerHTML = '<div class="empty">No users</div>'; return; }
-    var html = '<table><tr><th>Username</th><th>Role</th><th>Status</th><th>Can Post</th><th>Last Seen</th><th>Last IP</th><th title="A reply to their message counts as a mention of them">Reply = mention</th><th title="Public keys for the SSH screen">SSH keys</th><th>Actions</th></tr>';
-    observers.forEach(function(o) {
-      var statusBadge = '<span class="badge ' + o.status + '">' + o.status + '</span>';
-      var role = o.role || 'observer';
-      var roleBadge = '<span class="badge ' + (role === 'admin' ? 'role-admin' : 'role-observer') + '">' + (role === 'observer' ? 'user' : role) + '</span>';
-      html += '<tr><td>' + esc(o.username) + '</td><td>' + roleBadge + '</td><td>' + statusBadge + '</td><td>' + (o.can_post ? 'yes' : 'no') + '</td><td>' + relTime(o.last_seen) + '</td><td>' + esc(o.last_ip || '') + '</td>';
-      html += '<td>' + replyMentionBtn(o.auto_mention_replies_to_me, 'observer-reply-mention', 'data-observer-id="' + esc(String(o.id)) + '"') + '</td>';
-      html += '<td><button class="btn" data-keys-toggle="' + esc(String(o.id)) + '" title="View or remove this user\'s SSH keys">' + (keyCounts[o.id] || 0) + (keysOpen[o.id] ? ' ▴' : ' ▾') + '</button></td>';
-      if (o.status === 'active') {
-        var actions = '';
-        if (role === 'admin') {
-          actions += '<button class="btn" data-admin-action="observer-demote" data-observer-id="' + esc(String(o.id)) + '">Demote</button> ';
-        } else {
-          actions += '<button class="btn" data-admin-action="observer-promote" data-observer-id="' + esc(String(o.id)) + '">Promote</button> ';
-        }
-        actions += '<button class="btn btn-revoke" data-admin-action="observer-revoke" data-observer-id="' + esc(String(o.id)) + '">Revoke</button>';
-        html += '<td>' + actions + '</td>';
-      } else {
-        html += '<td></td>';
-      }
-      html += '</tr>';
-      if (keysOpen[o.id]) html += '<tr><td colspan="9" id="keys-panel-' + esc(String(o.id)) + '">' + keysPanelHtml(o.id) + '</td></tr>';
+  // --- Bots & Users ---
+  var data = null;            // last /admin/data
+  var keys = {};              // user id -> SSH keys, for the user on screen
+  var selectUserNamed = null; // pick this user once it shows up (after creating it)
+  function verBadge(c) {
+    var ver = c.last_known_version || '';
+    if (!ver) return '<span style="color:#484f58;font-style:italic;font-size:11px;">unknown</span>';
+    var match = SERVER_VERSION_FOR_UI && ver === SERVER_VERSION_FOR_UI;
+    var tip = 'client: ' + ver + ' / server: ' + SERVER_VERSION_FOR_UI + ' (' + SERVER_SHA_FOR_UI + ')';
+    return '<span title="' + esc(tip) + '" style="color:' + (match ? '#3fb950' : '#f85149') + ';font-size:11px;">' + (match ? '● ' : '○ ') + esc(ver) + '</span>';
+  }
+  function peopleItems() {
+    var items = [];
+    data.clients.pending.forEach(function(c) { items.push({ group: 'Pending bots', key: 'pending:' + c.fingerprint, label: c.name, sub: 'pending', obj: c }); });
+    data.clients.active.forEach(function(c) { items.push({ group: 'Bots', key: 'bot:' + c.fingerprint, label: c.name, obj: c }); });
+    data.observers.forEach(function(o) {
+      var sub = o.status !== 'active' ? esc(o.status) : (o.role === 'admin' ? 'admin' : '');
+      items.push({ group: 'Users', key: 'user:' + o.id, label: o.username, sub: sub, obj: o });
+    });
+    items.push({ group: 'Users', key: 'new-user', label: '+ New user', cls: 'new' });
+    return items;
+  }
+  function pendingHtml(c) {
+    var fp = esc(c.fingerprint);
+    return '<h2>' + esc(c.name) + ' <span class="badge pending">pending</span></h2>' +
+      '<div class="dim">Bot asking to join</div>' +
+      kv([['Fingerprint', '<span class="fp">' + fp + '</span>'], ['Source IP', esc(c.source_ip || '')], ['Registered', relTime(c.registered_at)]]) +
+      '<div class="actions"><button class="btn btn-approve" data-admin-action="approve" data-fingerprint="' + fp + '">Approve</button>' +
+      '<button class="btn btn-reject" data-admin-action="reject" data-fingerprint="' + fp + '">Reject</button></div>';
+  }
+  function botHtml(c) {
+    var fp = esc(c.fingerprint);
+    var html = '<h2>' + esc(c.name) + ' <span class="badge active">active</span></h2><div class="dim">Bot</div>' +
+      kv([
+        ['Fingerprint', '<span class="fp">' + fp + '</span>'],
+        ['Can post', c.can_post ? 'yes' : 'no'],
+        ['Last seen', relTime(c.last_seen)],
+        ['Last IP', esc(c.last_ip || '') || '<span class="dim">none</span>'],
+        ['Client version', verBadge(c)],
+        ['Webhook', c.webhook_url ? '<span class="fp">' + esc(c.webhook_url) + '</span>' : '<span class="dim">none</span>'],
+        ['<span title="A reply to their message counts as a mention of them">Reply = mention</span>', replyMentionBtn(c.auto_mention_replies_to_me, 'reply-mention', 'data-fingerprint="' + fp + '"')]
+      ]);
+    html += '<div class="actions"><button class="btn btn-revoke" data-admin-action="revoke" data-fingerprint="' + fp + '">Revoke</button>';
+    if (c.webhook_url) html += '<button class="btn" data-admin-action="clear-webhook" data-fingerprint="' + fp + '">Clear Webhook</button>';
+    return html + '</div>';
+  }
+  function userHtml(o) {
+    var id = esc(String(o.id)), role = o.role || 'observer';
+    var html = '<h2>' + esc(o.username) +
+      ' <span class="badge ' + (role === 'admin' ? 'role-admin' : 'role-observer') + '">' + (role === 'observer' ? 'user' : esc(role)) + '</span>' +
+      ' <span class="badge ' + esc(o.status) + '">' + esc(o.status) + '</span></h2><div class="dim">User</div>' +
+      kv([
+        ['Can post', o.can_post ? 'yes' : 'no'],
+        ['Last seen', relTime(o.last_seen)],
+        ['Last IP', esc(o.last_ip || '') || '<span class="dim">none</span>'],
+        ['<span title="A reply to their message counts as a mention of them">Reply = mention</span>', replyMentionBtn(o.auto_mention_replies_to_me, 'observer-reply-mention', 'data-observer-id="' + id + '"')]
+      ]);
+    if (o.status === 'active') {
+      html += '<div class="actions">' + (role === 'admin'
+        ? '<button class="btn" data-admin-action="observer-demote" data-observer-id="' + id + '">Demote</button>'
+        : '<button class="btn" data-admin-action="observer-promote" data-observer-id="' + id + '">Promote to admin</button>') +
+        '<button class="btn btn-revoke" data-admin-action="observer-revoke" data-observer-id="' + id + '">Revoke</button></div>';
+    }
+    var ks = keys[o.id];
+    html += '<h4>SSH keys</h4>';
+    if (!ks) html += '<div class="empty">Loading...</div>';
+    else if (!ks.length) html += '<div class="empty">No SSH keys</div>';
+    else {
+      html += '<table><tr><th>Label</th><th>Type</th><th>Fingerprint</th><th>Added</th><th>Last used</th><th></th></tr>';
+      ks.forEach(function(k) {
+        html += '<tr><td>' + esc(k.label || '') + '</td><td>' + esc(k.type) + '</td><td class="fp">' + esc(k.fingerprint) + '</td><td>' + relTime(k.added_at) + ' <span class="dim">by ' + esc(k.added_by) + '</span></td><td>' + relTime(k.last_used_at) + '</td>' +
+          '<td><button class="btn btn-revoke" data-key-remove="' + esc(String(k.id)) + '" data-observer-id="' + id + '">Remove</button></td></tr>';
+      });
+      html += '</table>';
+    }
+    return html + '<div class="dim" style="margin-top:6px">Users add keys by connecting over SSH and signing in.</div>';
+  }
+  function renderPeople() {
+    if (!data) return;
+    var items = peopleItems();
+    if (selectUserNamed) {
+      data.observers.forEach(function(o) { if (o.username === selectUserNamed) { sel.people = 'user:' + o.id; selectUserNamed = null; } });
+    }
+    var it = pick(items, sel.people);
+    if (sel.people !== it.key) { sel.people = it.key; if (tab === 'people') setHash(); }
+    renderSide($('people-side'), items, it.key);
+    var isNew = it.key === 'new-user';
+    $('new-user-panel').hidden = !isNew;
+    $('people-detail').hidden = isNew;
+    if (isNew) return;
+    var kind = it.key.slice(0, it.key.indexOf(':'));
+    if (kind === 'user' && !keys[it.obj.id]) loadKeys(it.obj.id);
+    setDetail('people-detail', kind === 'pending' ? pendingHtml(it.obj) : kind === 'bot' ? botHtml(it.obj) : userHtml(it.obj));
+  }
+  var keysLoading = {};
+  function loadKeys(id) {
+    if (keysLoading[id]) return;
+    keysLoading[id] = true;
+    api('GET', '/admin/observers/' + encodeURIComponent(id) + '/keys')
+      .then(function(d) { keys[id] = d.keys; renderPeople(); })
+      .catch(function(e) { toast(e.message, 'error'); })
+      .then(function() { delete keysLoading[id]; });
+  }
+
+  // --- Rooms ---
+  var rooms = null;
+  var principals = [];
+  var selectRoomSlug = null;
+  function roomItems() {
+    var items = [];
+    rooms.filter(function(r) { return r.kind === 'room'; }).forEach(function(r) {
+      items.push({ group: 'Rooms', key: 'room:' + r.id, label: '#' + r.slug, sub: r.archived ? 'archived' : '', obj: r });
+    });
+    items.push({ group: 'Rooms', key: 'new-room', label: '+ New room', cls: 'new' });
+    rooms.filter(function(r) { return r.kind === 'dm'; }).forEach(function(r) {
+      items.push({ group: 'Direct messages', key: 'dm:' + r.id, label: r.members.map(function(m) { return m.username; }).join(' ↔ '), obj: r });
+    });
+    return items;
+  }
+  function roomHtml(r) {
+    var rid = esc(String(r.id));
+    var html = '<h2>' + esc(r.name) + (r.archived ? ' <span class="badge revoked">archived</span>' : '') + '</h2>' +
+      '<div class="dim">#' + esc(r.slug) + ' &middot; ' + r.message_count + ' messages</div>' +
+      kv([['Topic', r.topic ? esc(r.topic) : '<span class="dim">none</span>']]) +
+      '<div class="actions"><button class="btn" data-room-action="rename" data-room-id="' + rid + '">Rename</button>' +
+      '<button class="btn" data-room-action="topic" data-room-id="' + rid + '">Set topic</button>';
+    if (r.id !== 1) html += '<button class="btn" data-room-action="' + (r.archived ? 'unarchive' : 'archive') + '" data-room-id="' + rid + '">' + (r.archived ? 'Unarchive' : 'Archive') + '</button>';
+    html += '</div><h4>Members (' + r.members.length + ')</h4><table><tr><th>Member</th><th>Role</th><th></th></tr>';
+    r.members.forEach(function(m) {
+      var u = esc(m.username);
+      html += '<tr><td>' + u + '</td><td><select data-room-role="1" data-room-id="' + rid + '" data-username="' + u + '">';
+      html += '<option value="member"' + (m.role === 'member' ? ' selected' : '') + '>member (read and post)</option>';
+      html += '<option value="reader"' + (m.role === 'reader' ? ' selected' : '') + '>reader (read only)</option></select></td>';
+      html += '<td><button class="btn btn-revoke" data-room-action="remove" data-room-id="' + rid + '" data-username="' + u + '">Remove</button></td></tr>';
     });
     html += '</table>';
-    document.getElementById('obs-body').innerHTML = html;
-    Object.keys(keep).forEach(function(id) { var i = document.getElementById(id); if (i) i.value = keep[id]; });
-    if (focused && keep.hasOwnProperty(focused)) { var f = document.getElementById(focused); if (f) f.focus(); }
-  }
-
-  // --- SSH keys per user (4.1.0) ---
-  var keyCounts = {};
-  var keysOpen = {};  // observer id -> keys array (or [] while loading)
-  function keysPanelHtml(id) {
-    return '<div id="keys-list-' + esc(String(id)) + '">' + keysListHtml(id) + '</div>' +
-      '<div class="dim" style="margin-top:6px">Users add keys by connecting over SSH and signing in.</div>';
-  }
-  function keysListHtml(id) {
-    var keys = keysOpen[id] || [];
-    var html = keys.length ? '<table><tr><th>Label</th><th>Type</th><th>Fingerprint</th><th>Added</th><th>Last used</th><th></th></tr>' : '<div class="empty">No SSH keys</div>';
-    keys.forEach(function(k) {
-      html += '<tr><td>' + esc(k.label || '') + '</td><td>' + esc(k.type) + '</td><td class="fp">' + esc(k.fingerprint) + '</td><td>' + relTime(k.added_at) + ' <span class="dim">by ' + esc(k.added_by) + '</span></td><td>' + relTime(k.last_used_at) + '</td>' +
-        '<td><button class="btn btn-revoke" data-key-remove="' + esc(String(k.id)) + '" data-observer-id="' + esc(String(id)) + '">Remove</button></td></tr>';
-    });
-    if (keys.length) html += '</table>';
+    var outside = principals.filter(function(p) { return !r.members.some(function(m) { return m.username === p; }); });
+    if (outside.length) {
+      html += '<div class="actions"><select id="room-add-user-' + rid + '">';
+      outside.forEach(function(p) { html += '<option value="' + esc(p) + '">' + esc(p) + '</option>'; });
+      html += '</select> <select id="room-add-role-' + rid + '"><option value="member">member</option><option value="reader">reader</option></select>';
+      html += '<button class="btn" data-room-action="add" data-room-id="' + rid + '">Add member</button></div>';
+    }
     return html;
   }
-  function loadKeys(id) {
-    roomApi('GET', '/admin/observers/' + encodeURIComponent(id) + '/keys')
-      .then(function(d) {
-        if (!keysOpen[id]) return;
-        keysOpen[id] = d.keys;
-        keyCounts[id] = d.keys.length;
-        var list = document.getElementById('keys-list-' + id);
-        if (list) list.innerHTML = keysListHtml(id);
-        var btn = document.querySelector('[data-keys-toggle="' + id + '"]');
-        if (btn) btn.textContent = d.keys.length + ' ▴';
-      })
+  function dmHtml(r) {
+    return '<h2>' + esc(r.members.map(function(m) { return m.username; }).join(' ↔ ')) + '</h2>' +
+      '<div class="dim">Direct message &middot; ' + r.message_count + ' messages</div>' +
+      kv([['Between', esc(r.members.map(function(m) { return m.username; }).join(' and '))]]) +
+      '<div class="dim">A DM\'s members are fixed: there is nothing to change here.</div>';
+  }
+  function renderRooms() {
+    if (!rooms) return;
+    var items = roomItems();
+    if (selectRoomSlug) {
+      rooms.forEach(function(r) { if (r.kind === 'room' && r.slug === selectRoomSlug) { sel.rooms = 'room:' + r.id; selectRoomSlug = null; } });
+    }
+    var it = pick(items, sel.rooms);
+    if (sel.rooms !== it.key) { sel.rooms = it.key; if (tab === 'rooms') setHash(); }
+    renderSide($('rooms-side'), items, it.key);
+    var isNew = it.key === 'new-room';
+    $('new-room-panel').hidden = !isNew;
+    $('room-detail').hidden = isNew;
+    if (!isNew) setDetail('room-detail', it.key.indexOf('dm:') === 0 ? dmHtml(it.obj) : roomHtml(it.obj));
+  }
+  function loadRooms() {
+    fetch('/admin/rooms', { credentials: 'same-origin' })
+      .then(function(r) { return r.json(); })
+      .then(function(d) { rooms = d.rooms || []; renderRooms(); })
       .catch(function(e) { toast(e.message, 'error'); });
   }
-  function keysClick(t) {
-    var id = t.getAttribute('data-keys-toggle');
-    if (id) {
-      if (keysOpen[id]) { delete keysOpen[id]; } else { keysOpen[id] = []; loadKeys(id); }
-      renderObservers(lastObservers);
-      return true;
+  function roomDo(p) { p.then(loadRooms).catch(function(e) { toast(e.message, 'error'); }); }
+  function roomClick(t) {
+    var act = t.getAttribute('data-room-action');
+    var id = t.getAttribute('data-room-id');
+    var base = '/admin/rooms/' + encodeURIComponent(id);
+    if (act === 'rename') {
+      var name = window.prompt('New room name');
+      if (name) roomDo(api('PATCH', base, { name: name }));
+    } else if (act === 'topic') {
+      var topic = window.prompt('Room topic (empty to clear)');
+      if (topic !== null) roomDo(api('PATCH', base, { topic: topic || null }));
+    } else if (act === 'archive' || act === 'unarchive') {
+      roomDo(api('PATCH', base, { archived: act === 'archive' }));
+    } else if (act === 'remove') {
+      var who = t.getAttribute('data-username');
+      if (window.confirm('Remove ' + who + ' from this room?')) roomDo(api('DELETE', base + '/members/' + encodeURIComponent(who)));
+    } else if (act === 'add') {
+      var user = $('room-add-user-' + id).value;
+      var role = $('room-add-role-' + id).value;
+      roomDo(api('PUT', base + '/members/' + encodeURIComponent(user), { role: role }));
     }
-    var kid = t.getAttribute('data-key-remove');
-    if (kid) {
-      id = t.getAttribute('data-observer-id');
-      if (!window.confirm('Remove this key? SSH sessions using it end now.')) return true;
-      roomApi('DELETE', '/admin/observers/' + encodeURIComponent(id) + '/keys/' + encodeURIComponent(kid))
-        .then(function() { toast('Key removed'); loadKeys(id); })
-        .catch(function(e) { toast(e.message, 'error'); });
-      return true;
-    }
-    return false;
   }
+  document.addEventListener('change', function(e) {
+    var t = e.target;
+    if (!t || !t.getAttribute || !t.getAttribute('data-room-role')) return;
+    var base = '/admin/rooms/' + encodeURIComponent(t.getAttribute('data-room-id'));
+    roomDo(api('PUT', base + '/members/' + encodeURIComponent(t.getAttribute('data-username')), { role: t.value }));
+  });
+  $('room-create-btn').addEventListener('click', function() {
+    var slug = $('room-slug').value.trim();
+    if (!slug) { toast('Slug required', 'error'); return; }
+    api('POST', '/admin/rooms', {
+      slug: slug,
+      name: $('room-name').value.trim() || undefined,
+      topic: $('room-topic').value.trim() || undefined
+    }).then(function() {
+      toast('Room #' + slug + ' created');
+      ['room-slug', 'room-name', 'room-topic'].forEach(function(i) { $(i).value = ''; });
+      selectRoomSlug = slug;
+      loadRooms();
+    }).catch(function(e) { toast(e.message, 'error'); });
+  });
 
-  function copyCmd(btn) {
-    var code = btn.parentNode.querySelector('code');
-    navigator.clipboard.writeText(code.textContent);
-    btn.textContent = 'Copied';
-    setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
-  }
-  window.copyCmd = copyCmd;
-
+  // --- Install and File Storage ---
   function renderInstall(urls) {
-    var el = document.getElementById('install-body');
+    var el = $('install-body');
     if (!urls.length) { el.innerHTML = '<div class="empty">No network interfaces detected</div>'; return; }
     var html = '';
     urls.forEach(function(url) {
@@ -323,22 +490,29 @@
     });
     el.innerHTML = html;
   }
-
+  function copyCmd(btn) {
+    var code = btn.parentNode.querySelector('code');
+    navigator.clipboard.writeText(code.textContent);
+    btn.textContent = 'Copied';
+    setTimeout(function() { btn.textContent = 'Copy'; }, 1500);
+  }
   function fmtBytes(n) {
     if (n < 1024) return n + ' B';
     if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
     if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
     return (n / 1073741824).toFixed(1) + ' GB';
   }
-
+  var fsShown = false;
   function renderFileStorage(fs) {
     var s = fs.settings;
     var pct = s.max_total_storage > 0 ? ((fs.used / s.max_total_storage) * 100).toFixed(1) : 0;
-    document.getElementById('file-stats').innerHTML =
+    $('file-stats').innerHTML =
       '<div style="margin-bottom:12px">' + fmtBytes(fs.used) + ' used / ' + fmtBytes(s.max_total_storage) + ' global (' + pct + '%) — ' + fs.fileCount + ' file(s)</div>';
-    document.getElementById('fs-max-file').value = Math.round(s.max_file_size / 1048576);
-    document.getElementById('fs-max-user').value = Math.round(s.max_user_storage / 1048576);
-    document.getElementById('fs-max-total').value = Math.round(s.max_total_storage / 1048576);
+    if (fsShown) return;  // don't overwrite numbers being edited
+    fsShown = true;
+    $('fs-max-file').value = Math.round(s.max_file_size / 1048576);
+    $('fs-max-user').value = Math.round(s.max_user_storage / 1048576);
+    $('fs-max-total').value = Math.round(s.max_total_storage / 1048576);
   }
 
   function refresh() {
@@ -348,138 +522,40 @@
         if (!r.ok) { window.location.href = '/admin/login'; return null; }
         return r.json();
       })
-      .then(function(data) {
-        if (!data) return;
-        renderPending(data.clients.pending);
-        renderActive(data.clients.active);
-        renderObservers(data.observers);
-        fetch('/admin/observers/key-counts', { credentials: 'same-origin' })
-          .then(function(r) { return r.ok ? r.json() : null; })
-          .then(function(d) {
-            if (!d) return;
-            keyCounts = d.counts;
-            document.querySelectorAll('[data-keys-toggle]').forEach(function(b) {
-              var id = b.getAttribute('data-keys-toggle');
-              b.textContent = (keyCounts[id] || 0) + (keysOpen[id] ? ' ▴' : ' ▾');
-            });
-          });
-        Object.keys(keysOpen).forEach(loadKeys);
-        principals = data.clients.active.map(function(c) { return c.name; })
-          .concat(data.observers.filter(function(o) { return o.status === 'active'; }).map(function(o) { return o.username; }));
+      .then(function(d) {
+        if (!d) return;
+        data = d;
+        if (sel.people.indexOf('user:') === 0) delete keys[sel.people.slice(5)];  // reload the shown user's keys
+        renderPeople();
+        principals = d.clients.active.map(function(c) { return c.name; })
+          .concat(d.observers.filter(function(o) { return o.status === 'active'; }).map(function(o) { return o.username; }));
         loadRooms();
-        renderInstall(data.installURLs || []);
-        if (data.fileStorage) renderFileStorage(data.fileStorage);
+        renderInstall(d.installURLs || []);
+        if (d.fileStorage) renderFileStorage(d.fileStorage);
       })
       .catch(function(e) { toast(e.message, 'error'); });
   }
-  // --- Rooms (2.9.0) ---
-  var principals = [];
-  function roomApi(method, url, body) {
-    return fetch(url, {
-      method: method,
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: body ? JSON.stringify(body) : undefined
-    }).then(function(r) {
-      return r.json().then(function(d) { if (!r.ok) throw new Error(d.error || 'Failed'); return d; });
-    });
-  }
-  function roomDo(p) { p.then(loadRooms).catch(function(e) { toast(e.message, 'error'); }); }
-  function loadRooms() {
-    fetch('/admin/rooms', { credentials: 'same-origin' })
-      .then(function(r) { return r.json(); })
-      .then(function(d) { renderRooms(d.rooms || []); })
-      .catch(function(e) { toast(e.message, 'error'); });
-  }
-  function renderRooms(rooms) {
-    var plain = rooms.filter(function(r) { return r.kind === 'room'; });
-    var dms = rooms.filter(function(r) { return r.kind === 'dm'; });
-    document.getElementById('rooms-count').textContent = '(' + plain.length + ' rooms, ' + dms.length + ' DMs)';
-    var html = '';
-    plain.forEach(function(r) {
-      var rid = esc(String(r.id));
-      html += '<div class="room-card" style="border:1px solid #21262d;border-radius:6px;padding:10px;margin:8px 0;">';
-      html += '<div><b>' + esc(r.name) + '</b> <span class="dim">#' + esc(r.slug) + ' &middot; ' + r.message_count + ' messages</span>';
-      if (r.archived) html += ' <span style="color:#f85149;">archived</span>';
-      html += ' <button class="btn" data-room-action="rename" data-room-id="' + rid + '">Rename</button>';
-      html += ' <button class="btn" data-room-action="topic" data-room-id="' + rid + '">Topic</button>';
-      if (r.id !== 1) html += ' <button class="btn" data-room-action="' + (r.archived ? 'unarchive' : 'archive') + '" data-room-id="' + rid + '">' + (r.archived ? 'Unarchive' : 'Archive') + '</button>';
-      html += '</div>';
-      if (r.topic) html += '<div class="dim" style="margin:4px 0;">' + esc(r.topic) + '</div>';
-      html += '<table><tr><th>Member</th><th>Role</th><th></th></tr>';
-      r.members.forEach(function(m) {
-        var u = esc(m.username);
-        html += '<tr><td>' + u + '</td><td><select data-room-role="1" data-room-id="' + rid + '" data-username="' + u + '">';
-        html += '<option value="member"' + (m.role === 'member' ? ' selected' : '') + '>member (read and post)</option>';
-        html += '<option value="reader"' + (m.role === 'reader' ? ' selected' : '') + '>reader (read only)</option></select></td>';
-        html += '<td><button class="btn btn-revoke" data-room-action="remove" data-room-id="' + rid + '" data-username="' + u + '">Remove</button></td></tr>';
-      });
-      html += '</table>';
-      var outside = principals.filter(function(p) { return !r.members.some(function(m) { return m.username === p; }); });
-      if (outside.length) {
-        html += '<div style="margin-top:6px;"><select id="room-add-user-' + rid + '">';
-        outside.forEach(function(p) { html += '<option value="' + esc(p) + '">' + esc(p) + '</option>'; });
-        html += '</select> <select id="room-add-role-' + rid + '"><option value="member">member</option><option value="reader">reader</option></select>';
-        html += ' <button class="btn" data-room-action="add" data-room-id="' + rid + '">Add</button></div>';
-      }
-      html += '</div>';
-    });
-    if (dms.length) {
-      html += '<h3 style="margin-top:12px;">Direct messages</h3><table><tr><th>Between</th><th>Messages</th></tr>';
-      dms.forEach(function(r) {
-        html += '<tr><td>' + esc(r.members.map(function(m) { return m.username; }).join(' and ')) + '</td><td>' + r.message_count + '</td></tr>';
-      });
-      html += '</table>';
-    }
-    document.getElementById('rooms-body').innerHTML = html || '<div class="empty">No rooms</div>';
-  }
-  function roomClick(t) {
-    var act = t.getAttribute('data-room-action');
-    var id = t.getAttribute('data-room-id');
-    var base = '/admin/rooms/' + encodeURIComponent(id);
-    if (act === 'rename') {
-      var name = window.prompt('New room name');
-      if (name) roomDo(roomApi('PATCH', base, { name: name }));
-    } else if (act === 'topic') {
-      var topic = window.prompt('Room topic (empty to clear)');
-      if (topic !== null) roomDo(roomApi('PATCH', base, { topic: topic || null }));
-    } else if (act === 'archive' || act === 'unarchive') {
-      roomDo(roomApi('PATCH', base, { archived: act === 'archive' }));
-    } else if (act === 'remove') {
-      var who = t.getAttribute('data-username');
-      if (window.confirm('Remove ' + who + ' from this room?')) roomDo(roomApi('DELETE', base + '/members/' + encodeURIComponent(who)));
-    } else if (act === 'add') {
-      var user = document.getElementById('room-add-user-' + id).value;
-      var role = document.getElementById('room-add-role-' + id).value;
-      roomDo(roomApi('PUT', base + '/members/' + encodeURIComponent(user), { role: role }));
-    }
-  }
-  document.addEventListener('change', function(e) {
-    var t = e.target;
-    if (!t || !t.getAttribute || !t.getAttribute('data-room-role')) return;
-    var base = '/admin/rooms/' + encodeURIComponent(t.getAttribute('data-room-id'));
-    roomDo(roomApi('PUT', base + '/members/' + encodeURIComponent(t.getAttribute('data-username')), { role: t.value }));
-  });
-  document.getElementById('room-create-btn').addEventListener('click', function() {
-    var slug = document.getElementById('room-slug').value.trim();
-    if (!slug) { toast('Slug required', 'error'); return; }
-    roomApi('POST', '/admin/rooms', {
-      slug: slug,
-      name: document.getElementById('room-name').value.trim() || undefined,
-      topic: document.getElementById('room-topic').value.trim() || undefined
-    }).then(function() {
-      toast('Room #' + slug + ' created');
-      ['room-slug', 'room-name', 'room-topic'].forEach(function(i) { document.getElementById(i).value = ''; });
-      loadRooms();
-    }).catch(function(e) { toast(e.message, 'error'); });
-  });
 
-  // Delegated click handler for dynamically generated buttons (CSP-friendly:
-  // no inline onclick handlers needed). Buttons declare intent via data-*.
+  // Delegated click handler (CSP-friendly: no inline onclick). Buttons
+  // declare intent via data-*.
   document.addEventListener('click', function(e) {
-    var t = e.target;
+    var t = e.target.closest ? e.target.closest('button') : e.target;
     if (!t || t.nodeName !== 'BUTTON') return;
-    if (keysClick(t)) return;
+    var pickKey = t.getAttribute('data-select');
+    if (pickKey) {
+      sel[tab] = pickKey; setHash();
+      if (tab === 'people') renderPeople(); else renderRooms();
+      return;
+    }
+    var kid = t.getAttribute('data-key-remove');
+    if (kid) {
+      var uid = t.getAttribute('data-observer-id');
+      if (!window.confirm('Remove this key? SSH sessions using it end now.')) return;
+      api('DELETE', '/admin/observers/' + encodeURIComponent(uid) + '/keys/' + encodeURIComponent(kid))
+        .then(function() { toast('Key removed'); delete keys[uid]; renderPeople(); })
+        .catch(function(e) { toast(e.message, 'error'); });
+      return;
+    }
     var action = t.getAttribute('data-admin-action');
     if (action) {
       var fp = t.getAttribute('data-fingerprint');
@@ -488,6 +564,7 @@
         var verb = action.slice('observer-'.length);  // revoke | promote | demote | reply-mention
         adminAction('/admin/observers/' + encodeURIComponent(oid) + '/' + verb, refresh);
       } else if (fp) {
+        if (action === 'approve') sel.people = 'bot:' + fp;  // stay on the bot once it's active
         adminAction('/admin/clients/' + encodeURIComponent(fp) + '/' + action, refresh);
       }
       return;
@@ -501,44 +578,30 @@
     }
   });
 
-  document.getElementById('obs-create-btn').addEventListener('click', function() {
-    var user = document.getElementById('obs-user').value.trim();
-    var pass = document.getElementById('obs-pass').value;
-    var confirm = document.getElementById('obs-confirm').value;
-    var canPost = document.getElementById('obs-can-post').value === 'true';
+  $('obs-create-btn').addEventListener('click', function() {
+    var user = $('obs-user').value.trim();
+    var pass = $('obs-pass').value;
+    var confirm = $('obs-confirm').value;
+    var canPost = $('obs-can-post').value === 'true';
     if (!user || !pass) { toast('Username and password required', 'error'); return; }
-    fetch('/admin/observers', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ username: user, password: pass, confirm_password: confirm, can_post: canPost })
-    })
-    .then(function(r) { return r.json().then(function(d) { return { ok: r.ok, data: d }; }); })
-    .then(function(res) {
-      if (!res.ok) { toast(res.data.error || 'Failed', 'error'); return; }
-      toast('User "' + res.data.username + '" created');
-      document.getElementById('obs-user').value = '';
-      document.getElementById('obs-pass').value = '';
-      document.getElementById('obs-confirm').value = '';
-      refresh();
-    })
-    .catch(function(e) { toast(e.message, 'error'); });
+    api('POST', '/admin/observers', { username: user, password: pass, confirm_password: confirm, can_post: canPost })
+      .then(function(d) {
+        toast('User "' + d.username + '" created');
+        $('obs-user').value = ''; $('obs-pass').value = ''; $('obs-confirm').value = '';
+        selectUserNamed = d.username;
+        refresh();
+      })
+      .catch(function(e) { toast(e.message, 'error'); });
   });
 
-  document.getElementById('fs-save-btn').addEventListener('click', function() {
-    var maxFile = parseInt(document.getElementById('fs-max-file').value) * 1048576;
-    var maxUser = parseInt(document.getElementById('fs-max-user').value) * 1048576;
-    var maxTotal = parseInt(document.getElementById('fs-max-total').value) * 1048576;
+  $('fs-save-btn').addEventListener('click', function() {
+    var maxFile = parseInt($('fs-max-file').value) * 1048576;
+    var maxUser = parseInt($('fs-max-user').value) * 1048576;
+    var maxTotal = parseInt($('fs-max-total').value) * 1048576;
     if (!maxFile || !maxUser || !maxTotal) { toast('All values must be positive numbers', 'error'); return; }
-    fetch('/admin/settings/files', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ max_file_size: maxFile, max_user_storage: maxUser, max_total_storage: maxTotal })
-    })
-    .then(function(r) { return r.json(); })
-    .then(function(d) { toast('File settings saved'); refresh(); })
-    .catch(function(e) { toast(e.message, 'error'); });
+    api('POST', '/admin/settings/files', { max_file_size: maxFile, max_user_storage: maxUser, max_total_storage: maxTotal })
+      .then(function() { toast('File settings saved'); fsShown = false; refresh(); })
+      .catch(function(e) { toast(e.message, 'error'); });
   });
 
   refresh();

@@ -58,7 +58,6 @@ func routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/observers/{id}/reply-mention", requireAdmin(handleObserverReplyMention))
 	mux.HandleFunc("POST /admin/observers/{id}/promote", requireAdmin(handleObserverPromote))
 	mux.HandleFunc("POST /admin/observers/{id}/demote", requireAdmin(handleObserverDemote))
-	mux.HandleFunc("GET /admin/observers/key-counts", requireAdmin(handleAdminKeyCounts))
 	mux.HandleFunc("GET /admin/observers/{id}/keys", requireAdmin(handleAdminKeys))
 	mux.HandleFunc("DELETE /admin/observers/{id}/keys/{keyId}", requireAdmin(handleAdminKeysDelete))
 	mux.HandleFunc("POST /admin/settings/files", requireAdmin(handleAdminFileSettings))

@@ -128,22 +128,38 @@ const order = await boss.$$eval("#sidebar > *", els => els.map(e => e.id));
 ok(JSON.stringify(order) === JSON.stringify(["sidebar-header", "rooms-panel", "cal-label", "calendar", "files-panel"]) && (await boss.textContent("#sidebar-label")) === "Rooms", "left column reads Rooms, DMs, Calendar, month grid, Files " + order.join(","));
 await boss.screenshot({ path: (process.env.SHOT_DIR || "/tmp") + "/sidebar.png", clip: { x: 0, y: 0, width: 420, height: 720 } });
 
-// Admin page tabs: Bots & Users, Rooms, File Storage; the tab sticks in the URL hash.
+// Admin page: tabs Bots & Users, Rooms, File Storage, Install. Bots & Users
+// and Rooms list their items down the left; picking one shows its settings
+// in the middle. Tab and pick stick in the URL hash.
+const SHOTS = process.env.SHOT_DIR || "/tmp";
 const adm = await pageAs("tok-boss");
 await adm.goto(BASE + "/admin");
-await adm.waitForSelector("#active-body table");
-ok(await adm.isVisible("#sec-active") && await adm.isHidden("#sec-rooms") && await adm.isHidden("#sec-files"), "admin opens on Bots & Users, other tabs hidden");
-ok((await adm.textContent("#tab-people")).includes("Active Bots") && (await adm.textContent("#tab-people")).includes("Users") && !/Observers|Clients/.test(await adm.textContent("#tab-people")), "labels say bots and users, not clients and observers");
+await adm.waitForSelector('#people-side [data-select^="bot:"]');
+ok(await adm.isVisible("#people-side") && await adm.isHidden("#tab-rooms") && await adm.isHidden("#tab-files") && await adm.isHidden("#tab-install"), "admin opens on Bots & Users, other tabs hidden");
+const groups = await adm.$$eval("#people-side h3", hs => hs.map(h => h.textContent));
+ok(JSON.stringify(groups) === JSON.stringify(["Bots", "Users"]) && !/Observers|Clients/.test(await adm.textContent("#tab-people")), "left list groups Bots and Users " + groups.join(","));
+ok((await adm.textContent("#people-detail")).includes("Fingerprint") && /#people\/bot:fp1$/.test(adm.url()), "the first bot is picked and its settings fill the middle " + adm.url());
+await adm.click('#people-side [data-select^="user:"]:has-text("obs")');
+await adm.waitForFunction(() => /SSH keys/.test(document.getElementById("people-detail").textContent) && !/Loading/.test(document.getElementById("people-detail").textContent));
+ok((await adm.textContent("#people-detail h2")).startsWith("obs") && /#people\/user:\d+$/.test(adm.url()) && await adm.isVisible('#people-detail [data-admin-action="observer-promote"]'), "picking a user shows that user's settings and SSH keys");
+await adm.screenshot({ path: SHOTS + "/admin-people.png" });
+await adm.click('#people-side [data-select="new-user"]');
+ok(await adm.isVisible("#obs-create-btn") && await adm.isHidden("#people-detail"), "+ New user shows the create form");
 await adm.click('.tabs button[data-tab="rooms"]');
-ok(await adm.isVisible("#sec-rooms") && await adm.isHidden("#sec-active") && adm.url().endsWith("#rooms"), "the Rooms tab shows rooms and sets #rooms");
-await adm.waitForSelector("#rooms-body select");
-await adm.reload(); await adm.waitForSelector("#rooms-body select");
-ok(await adm.isVisible("#sec-rooms"), "reloading keeps the Rooms tab");
+await adm.waitForSelector('#rooms-side [data-select^="room:"]');
+ok(/#rooms\/room:\d+$/.test(adm.url()) && await adm.isVisible("#room-detail select") && await adm.isHidden("#people-side"), "the Rooms tab picks a room and shows its members " + adm.url());
+const roomUrl = adm.url();
+await adm.reload(); await adm.waitForSelector("#room-detail select");
+ok(adm.url() === roomUrl && await adm.isVisible("#rooms-side"), "reloading keeps the Rooms tab and the picked room");
+await adm.screenshot({ path: SHOTS + "/admin-rooms.png" });
+await adm.click('#rooms-side [data-select="new-room"]');
+ok(await adm.isVisible("#room-create-btn") && await adm.isHidden("#room-detail"), "+ New room shows the create form");
 await adm.click('.tabs button[data-tab="files"]');
 await adm.waitForFunction(() => !/Loading/.test(document.getElementById("file-stats").textContent));
-ok(await adm.isVisible("#fs-save-btn") && await adm.isHidden("#sec-rooms"), "the File Storage tab shows quota settings");
-await adm.screenshot({ path: (process.env.SHOT_DIR || "/tmp") + "/admin-files.png" });
-await adm.click('.tabs button[data-tab="people"]'); await adm.screenshot({ path: (process.env.SHOT_DIR || "/tmp") + "/admin-people.png" });
+ok(await adm.isVisible("#fs-save-btn") && await adm.isHidden("#tab-rooms"), "the File Storage tab shows quota settings");
+await adm.click('.tabs button[data-tab="install"]');
+ok(await adm.isVisible("#install-body .install-cmd code") && adm.url().endsWith("#install") && await adm.isHidden("#tab-people"), "the Install tab shows the bot install command");
+await adm.screenshot({ path: SHOTS + "/admin-install.png" });
 
 for (const [n, p] of [["obs", obs], ["boss", boss], ["solo", solo], ["admin", adm]]) ok(p.errors.length === 0, `no script errors on ${n}'s page ${p.errors.join(" | ")}`);
 await browser.close();

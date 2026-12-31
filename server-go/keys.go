@@ -172,16 +172,6 @@ func handleKeysDelete(w http.ResponseWriter, r *http.Request) {
 
 // --- Admin: any User's keys ---
 
-// GET /admin/observers/key-counts — {counts: {observer_id: n}} for the
-// Users table.
-func handleAdminKeyCounts(w http.ResponseWriter, r *http.Request) {
-	counts := obj()
-	for _, c := range mustRows("SELECT observer_id, COUNT(*) AS n FROM user_keys GROUP BY observer_id ORDER BY observer_id") {
-		counts.Set(c.Str("observer_id"), c.Get("n"))
-	}
-	writeJSON(w, 200, obj("counts", counts))
-}
-
 // adminKeyTarget is the User in /admin/observers/:id/keys, or a written 4xx.
 func adminKeyTarget(w http.ResponseWriter, r *http.Request) Row {
 	id, ok := observerIdParam(w, r)
