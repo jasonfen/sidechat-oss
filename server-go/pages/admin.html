@@ -90,7 +90,22 @@
   .kv { display: grid; grid-template-columns: 150px 1fr; gap: 8px 16px; margin: 14px 0; font-size: 13px; align-items: center; }
   .kv .k { color: #8b949e; font-size: 12px; }
   .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 12px; }
+  .tile { border: 1px solid #21262d; border-radius: 8px; padding: 12px 14px; }
+  .tile .v { font-size: 22px; font-weight: 600; color: #e6edf3; }
+  .tile .l { font-size: 11px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.5px; margin-top: 4px; }
+  .tile .s { font-size: 11px; color: #6e7681; margin-top: 2px; }
+  .chart { display: flex; align-items: flex-end; height: 160px; border-bottom: 1px solid #30363d; margin-top: 18px; position: relative; }
+  .chart .col { flex: 1; height: 100%; display: flex; align-items: flex-end; padding: 0 1px; }
+  .chart .bar { width: 100%; background: #58a6ff; border-radius: 4px 4px 0 0; }
+  .chart .col:hover .bar { background: #79c0ff; }
+  .chart .top { position: absolute; top: -16px; left: 0; font-size: 11px; color: #6e7681; }
+  .chart-x { display: flex; justify-content: space-between; font-size: 11px; color: #6e7681; margin-top: 4px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 12px; }
+  details summary { cursor: pointer; color: #8b949e; font-size: 12px; margin: 10px 0 4px; }
+  #chart-tip { position: fixed; pointer-events: none; background: #161b22; border: 1px solid #30363d; border-radius: 6px; padding: 6px 8px; font-size: 12px; color: #e6edf3; display: none; z-index: 50; }
   @media (max-width: 720px) {
+    .two { grid-template-columns: 1fr; }
     .split { flex-direction: column; }
     .side { width: 100%; border-right: none; border-bottom: 1px solid #21262d; padding: 0 0 12px; }
     .kv { grid-template-columns: 110px 1fr; }
@@ -110,6 +125,7 @@
   <div class="tabs" role="tablist">
     <button role="tab" data-tab="people" aria-selected="true">Bots &amp; Users</button>
     <button role="tab" data-tab="rooms" aria-selected="false">Rooms</button>
+    <button role="tab" data-tab="stats" aria-selected="false">Stats</button>
     <button role="tab" data-tab="files" aria-selected="false">File Storage</button>
     <button role="tab" data-tab="install" aria-selected="false">Install</button>
   </div>
@@ -150,6 +166,21 @@
       </div>
     </div>
   </div>
+  <div class="tab-panel" id="tab-stats" role="tabpanel" hidden>
+    <div class="tiles" id="stats-tiles"><div class="empty">Loading...</div></div>
+    <h4 style="margin-top:24px">Messages per day, last 30 days <span class="dim" id="stats-30"></span></h4>
+    <div class="chart" id="stats-chart" role="img"></div>
+    <div class="chart-x" id="stats-x"></div>
+    <details><summary>Show as table</summary><div id="stats-daily-table"></div></details>
+    <div class="two">
+      <div><h4>Top senders, last 30 days</h4><div id="stats-senders"></div></div>
+      <div><h4>Busiest rooms, last 30 days</h4><div id="stats-rooms"></div></div>
+    </div>
+    <div class="two">
+      <div><h4>Connected now</h4><div id="stats-online"></div></div>
+      <div><h4>Since the server started <span class="dim" id="stats-up"></span></h4><div id="stats-since"></div></div>
+    </div>
+  </div>
   <div class="tab-panel" id="tab-files" role="tabpanel" hidden>
   <div class="section" id="sec-files">
     <div id="file-stats" class="empty">Loading...</div>
@@ -170,6 +201,7 @@
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<div id="chart-tip"></div>
 <script nonce="{{.Nonce}}">
 (function() {
   var SERVER_VERSION_FOR_UI = '{{.Version}}';
@@ -178,7 +210,7 @@
 
   // Tabs, and the item picked in each tab's left list, live in the URL hash:
   // #people/user:3, #rooms/room:2, #files, #install.
-  var TABS = ['people', 'rooms', 'files', 'install'];
+  var TABS = ['people', 'rooms', 'stats', 'files', 'install'];
   var tab = 'people';
   var sel = { people: '', rooms: '' };
   function parseHash() {
@@ -194,7 +226,7 @@
     document.querySelectorAll('.tab-panel').forEach(function(p) { p.hidden = p.id !== 'tab-' + name; });
   }
   document.querySelectorAll('.tabs button').forEach(function(b) {
-    b.addEventListener('click', function() { showTab(b.dataset.tab); setHash(); });
+    b.addEventListener('click', function() { showTab(b.dataset.tab); setHash(); if (tab === 'stats') loadStats(); });
   });
   parseHash(); showTab(tab);
 
@@ -515,6 +547,80 @@
     $('fs-max-total').value = Math.round(s.max_total_storage / 1048576);
   }
 
+  // --- Stats ---
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function dayLabel(d) { return MONTHS[+d.slice(5, 7) - 1] + ' ' + (+d.slice(8, 10)); }
+  function num(n) { return Number(n).toLocaleString(); }
+  function dur(s) {
+    var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m + 'm' : m + 'm';
+  }
+  function table(head, rows, empty) {
+    if (!rows.length) return '<div class="empty">' + empty + '</div>';
+    return '<table><tr>' + head.map(function(h) { return '<th>' + h + '</th>'; }).join('') + '</tr>' +
+      rows.map(function(r) { return '<tr>' + r.map(function(c) { return '<td>' + c + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
+  }
+  function loadStats() {
+    fetch('/admin/stats', { credentials: 'same-origin' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(s) { if (s) renderStats(s); })
+      .catch(function(e) { toast(e.message, 'error'); });
+  }
+  function renderStats(s) {
+    var t = s.totals;
+    $('stats-tiles').innerHTML = [
+      ['Messages', num(t.messages)],
+      ['Rooms', num(t.rooms), 'open'],
+      ['DMs', num(t.dms)],
+      ['Bots', num(t.bots), t.pendingBots ? num(t.pendingBots) + ' pending' : ''],
+      ['Users', num(t.users)],
+      ['Files', num(t.files), fmtBytes(t.fileBytes)],
+      ['Database', fmtBytes(t.dbBytes)],
+      ['Uptime', dur(s.uptime)]
+    ].map(function(x) { return '<div class="tile"><div class="v">' + x[1] + '</div><div class="l">' + x[0] + '</div>' + (x[2] ? '<div class="s">' + esc(x[2]) + '</div>' : '') + '</div>'; }).join('');
+
+    // 30 UTC days, today last; days with no messages are 0.
+    var counts = {}, days = [], total = 0, max = 0, best = null;
+    s.daily.forEach(function(d) { counts[d.day] = d.n; });
+    for (var i = 29; i >= 0; i--) {
+      var day = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10), n = counts[day] || 0;
+      days.push([day, n]); total += n;
+      if (n > max) { max = n; best = day; }
+    }
+    $('stats-30').textContent = '(' + num(total) + (best ? ', busiest ' + dayLabel(best) + ' with ' + num(max) : '') + ')';
+    $('stats-chart').setAttribute('aria-label', 'Messages per day: ' + days.map(function(d) { return dayLabel(d[0]) + ' ' + d[1]; }).join(', '));
+    $('stats-chart').innerHTML = '<span class="top">' + num(max) + '</span>' + days.map(function(d) {
+      var tip = dayLabel(d[0]) + ': ' + num(d[1]) + ' message' + (d[1] === 1 ? '' : 's');
+      return '<div class="col" data-tip="' + esc(tip) + '"><div class="bar" style="height:' + (max ? d[1] / max * 100 : 0) + '%"></div></div>';
+    }).join('');
+    $('stats-x').innerHTML = '<span>' + dayLabel(days[0][0]) + '</span><span>' + dayLabel(days[15][0]) + '</span><span>' + dayLabel(days[29][0]) + '</span>';
+    $('stats-daily-table').innerHTML = table(['Day (UTC)', 'Messages'], days.slice().reverse().map(function(d) { return [d[0], num(d[1])]; }), '');
+
+    $('stats-senders').innerHTML = table(['Sender', 'Messages'], s.senders.map(function(x) { return [esc(x.sender), num(x.n)]; }), 'No messages');
+    $('stats-rooms').innerHTML = table(['Room', 'Messages'], s.rooms.map(function(x) {
+      return [x.kind === 'dm' ? esc(x.members || '') + ' <span class="dim">DM</span>' : '#' + esc(x.slug), num(x.n)];
+    }), 'No messages');
+    $('stats-online').innerHTML = table(['Name', 'Web', 'SSH'], s.online.map(function(x) { return [esc(x.name), x.web || '', x.ssh || '']; }), 'No one connected');
+    $('stats-up').textContent = '(' + dur(s.uptime) + ' ago)';
+    var c = s.sinceStart;
+    $('stats-since').innerHTML = kv([
+      ['Messages posted', num(c.messagesPosted)],
+      ['Sign-ins', num(c.signInsOK) + ' <span class="dim">ok</span> / ' + num(c.signInsFailed) + ' <span class="dim">failed</span>'],
+      ['File uploads', num(c.uploads)],
+      ['Webhooks', num(c.webhooksOK) + ' <span class="dim">delivered</span> / ' + num(c.webhooksFailed) + ' <span class="dim">failed</span>']
+    ]);
+  }
+  // Hover tooltip for the chart's bars (each column is the hit area).
+  var tip = $('chart-tip');
+  document.addEventListener('mousemove', function(e) {
+    var col = e.target.closest && e.target.closest('.col[data-tip]');
+    if (!col) { tip.style.display = 'none'; return; }
+    tip.textContent = col.getAttribute('data-tip');
+    tip.style.display = 'block';
+    tip.style.left = Math.min(e.clientX + 12, window.innerWidth - tip.offsetWidth - 8) + 'px';
+    tip.style.top = (e.clientY - 36) + 'px';
+  });
+
   function refresh() {
     fetch('/admin/data', { credentials: 'same-origin' })
       .then(function(r) {
@@ -532,6 +638,7 @@
         loadRooms();
         renderInstall(d.installURLs || []);
         if (d.fileStorage) renderFileStorage(d.fileStorage);
+        if (tab === 'stats') loadStats();
       })
       .catch(function(e) { toast(e.message, 'error'); });
   }

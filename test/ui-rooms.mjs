@@ -160,6 +160,13 @@ ok(await adm.isVisible("#fs-save-btn") && await adm.isHidden("#tab-rooms"), "the
 await adm.click('.tabs button[data-tab="install"]');
 ok(await adm.isVisible("#install-body .install-cmd code") && adm.url().endsWith("#install") && await adm.isHidden("#tab-people"), "the Install tab shows the bot install command");
 await adm.screenshot({ path: SHOTS + "/admin-install.png" });
+await adm.click('.tabs button[data-tab="stats"]');
+await adm.waitForSelector("#stats-tiles .tile");
+ok(adm.url().endsWith("#stats") && (await adm.$$("#stats-chart .col")).length === 30 && (await adm.textContent("#stats-tiles")).includes("Messages") && await adm.isHidden("#tab-install"), "the Stats tab shows totals and 30 days of messages");
+await adm.hover("#stats-chart .col:last-child");
+ok(await adm.isVisible("#chart-tip") && /: \d+ messages?$/.test(await adm.textContent("#chart-tip")), "hovering a day's bar shows its count " + await adm.textContent("#chart-tip"));
+ok((await adm.textContent("#stats-online")).includes("boss"), "Connected now lists the admin's own page");
+await adm.screenshot({ path: SHOTS + "/admin-stats.png", fullPage: true });
 
 for (const [n, p] of [["obs", obs], ["boss", boss], ["solo", solo], ["admin", adm]]) ok(p.errors.length === 0, `no script errors on ${n}'s page ${p.errors.join(" | ")}`);
 await browser.close();

@@ -68,6 +68,7 @@ func routes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /rooms", requireSessionOrObserver(handleRooms))
 	mux.HandleFunc("POST /rooms/dm", requirePostSession(handleRoomsDm))
+	mux.HandleFunc("GET /admin/stats", requireAdmin(handleAdminStats))
 	mux.HandleFunc("GET /admin/rooms", requireAdmin(handleAdminRooms))
 	mux.HandleFunc("POST /admin/rooms", requireAdmin(handleAdminCreateRoom))
 	mux.HandleFunc("PATCH /admin/rooms/{id}", requireAdmin(handleAdminPatchRoom))
