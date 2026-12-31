@@ -29,6 +29,15 @@ func TestSessionMiddlewares(t *testing.T) {
 	} {
 		mustExec(q[0].(string), q[1:]...)
 	}
+	// Those rows hold raw tokens, as a pre-4.6.0 DB does: the migration must
+	// hash them in place for every login below to keep working.
+	mustExec("DELETE FROM settings WHERE key = 'migration_markers.token_hash_v4_6_0'")
+	if err := migrateTokenHashV460(); err != nil {
+		t.Fatal(err)
+	}
+	if mustRow("SELECT 1 FROM sessions WHERE token = 'full'") != nil {
+		t.Fatal("raw token still stored after migration")
+	}
 
 	ok := func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }
 	// Stand-in routes only: the real handlers at these paths need request bodies.
@@ -90,15 +99,29 @@ func TestSessionMiddlewares(t *testing.T) {
 		}
 	}
 
+	// HSTS only on requests that came in over HTTPS.
+	for proto, want := range map[string]string{"https": "max-age=31536000", "": ""} {
+		req := httptest.NewRequest("GET", "/messages", nil)
+		req.Header.Set("Authorization", "Bearer full")
+		if proto != "" {
+			req.Header.Set("X-Forwarded-Proto", proto)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Strict-Transport-Security"); got != want {
+			t.Errorf("HSTS with proto %q: %q, want %q", proto, got, want)
+		}
+	}
+
 	// mcp expiry slid to now + 720h; the old one stops at created_at + 4320h.
-	slid, _ := parseISO(mustRow("SELECT expires_at FROM sessions WHERE token = 'mcp'").Str("expires_at"))
+	slid, _ := parseISO(mustRow("SELECT expires_at FROM sessions WHERE token = ?", tokenHash("mcp")).Str("expires_at"))
 	if d := time.Until(slid); d < 719*time.Hour || d > 721*time.Hour {
 		t.Errorf("mcp expiry slid to %v from now", d)
 	}
 	req := httptest.NewRequest("GET", "/messages", nil)
 	req.Header.Set("Authorization", "Bearer capped")
 	h.ServeHTTP(httptest.NewRecorder(), req)
-	capped, _ := parseISO(mustRow("SELECT expires_at FROM sessions WHERE token = 'capped'").Str("expires_at"))
+	capped, _ := parseISO(mustRow("SELECT expires_at FROM sessions WHERE token = ?", tokenHash("capped")).Str("expires_at"))
 	if d := time.Until(capped); d > 2*time.Hour {
 		t.Errorf("capped mcp expiry is %v from now, want under 1h", d)
 	}

@@ -43,8 +43,8 @@ func renderPage(t *template.Template, data any) string {
 var chatTmpl = mustPage("chat.html")
 
 type chatPageData struct {
-	Username, Token, Nonce string
-	CanPost, IsAdmin       bool
+	Username, Nonce  string
+	CanPost, IsAdmin bool
 }
 
 // GET / — the chat page, for a User's cookie session. 2.10.0: ?room= names
@@ -52,7 +52,6 @@ type chatPageData struct {
 // off) redirects to their first readable room, general if they're in it.
 func handleChatPage(w http.ResponseWriter, r *http.Request) {
 	obs := st(r).observer
-	token := getCookie(r, "observer_session")
 	ref := r.URL.Query().Get("room")
 	p := principalOf(r)
 	if room, _, _ := resolveRoomRef(p, ref, false); room == nil || roomAccess(p, room) == "none" {
@@ -73,7 +72,7 @@ func handleChatPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeHTML(w, 200, renderPage(chatTmpl, chatPageData{
-		Username: obs.Str("username"), Token: token, Nonce: st(r).cspNonce,
+		Username: obs.Str("username"), Nonce: st(r).cspNonce,
 		CanPost: truthy(obs.Get("can_post")), IsAdmin: obs.Str("role") == "admin",
 	}))
 }

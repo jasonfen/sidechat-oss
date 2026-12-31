@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -93,9 +94,10 @@ func cspPolicy(nonce string) string {
 // on when the status is written, so they override anything a handler set.
 type respWriter struct {
 	http.ResponseWriter
-	start time.Time
-	nonce string
-	wrote bool
+	start  time.Time
+	nonce  string
+	wrote  bool
+	secure bool // came in over HTTPS (directly or via the proxy)
 }
 
 func (w *respWriter) WriteHeader(code int) {
@@ -108,6 +110,9 @@ func (w *respWriter) WriteHeader(code int) {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		if w.secure {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 	}
 	w.ResponseWriter.WriteHeader(code)
 }
@@ -134,7 +139,7 @@ func (w *respWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := &reqState{cspNonce: randHex(16)}
-		rw := &respWriter{ResponseWriter: w, start: time.Now(), nonce: s.cspNonce}
+		rw := &respWriter{ResponseWriter: w, start: time.Now(), nonce: s.cspNonce, secure: isRequestSecure(r)}
 		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), ctxKey{}, s)))
 		if !rw.wrote {
 			rw.WriteHeader(200)
@@ -379,6 +384,13 @@ func deleteCookie(w http.ResponseWriter, name string) {
 
 // randHex returns 2n hex chars. randHex(32) stands in for two dash-stripped
 // crypto.randomUUID()s (64 hex chars); randHex(16) for one.
+// tokenHash is how session tokens are stored: the DB holds only the SHA-256
+// of each token (4.6.0), so a copy of the DB or a backup can't log anyone in.
+func tokenHash(t string) string {
+	s := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(s[:])
+}
+
 func randHex(n int) string {
 	b := make([]byte, n)
 	rand.Read(b)

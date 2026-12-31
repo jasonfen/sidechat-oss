@@ -346,6 +346,7 @@ FINGERPRINT=$FINGERPRINT
 KEY_PATH=$KEY_PATH
 EOF
   [[ -n "$CLI_KEY_PATH" ]] && echo "MCP_SCOPE=local" >> "$SCRIPT_DIR/config"
+  chmod 600 "$SCRIPT_DIR/config"  # it will hold the bot's token
 
   echo "  config written to $SCRIPT_DIR/config"
 fi

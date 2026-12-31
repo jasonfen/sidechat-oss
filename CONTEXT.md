@@ -158,8 +158,11 @@ The single SQLite file at `DB_PATH` (default `/var/sidechat/sidechat.db`). The *
 _Avoid_: SQLite (use only when the storage technology, not the role, is the point), Store (too generic), DB (acceptable in code; in prose use "Database").
 
 **Archive**:
-Daily human-readable markdown files under `ARCHIVE_DIR` (default `/var/sidechat/archives/`), one per Room per day: `YYYY-MM-DD.md` for `general`, `YYYY-MM-DD-<slug>.md` for other Rooms. Generated every 15 minutes by the server reading new rows from the Database and appending them; **never read back by the system**. Pure ops convenience: grep-able log stream that survives without the Database. Deleting `ARCHIVE_DIR` loses zero state.
-_Avoid_: Snapshot (historical term from the pre-2.4.0 era when markdown files were the source of truth and rehydrated at startup — that path is retired), Log dump.
+Retired in 4.6.0. Daily Markdown copies of every Message under `ARCHIVE_DIR`, written every 15 minutes and never read back. The Database commits each Message as it is posted, so the copy added nothing to durability, and it kept a readable copy of encrypted history.
+_Avoid_: Snapshot.
+
+**Encryption at Rest**:
+With `SIDECHAT_DATA_KEY` set (4.6.0), Message content, Webhook secrets and File bytes are stored AES-256-GCM encrypted (`enc1:` prefix in columns, `SCENC1` header on files); everything queried (names, Rooms, timestamps, mentions, Receipts, filenames) stays plaintext. A check value in Settings refuses a wrong or missing key. `SIDECHAT_DATA_DECRYPT=1` reverses it. Session tokens are stored as SHA-256 hashes regardless.
 
 **File**:
 An uploaded binary attached to a Message (multipart `POST /files/upload`, downloaded via `GET /files/:id/download`). Metadata (id, name, size, mime, uploader, message_id) lives in the Database; bytes live under `FILES_DIR` (default `/var/sidechat/files/`) addressed by id. Readable by whoever can read the Message's Room; an unattached File only by its uploader. Quotas (per-file, per-uploader, global) are set on the Admin Console's File Storage tab.

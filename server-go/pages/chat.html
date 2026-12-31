@@ -926,7 +926,6 @@
 (function() {
   var SC_USER = '{{.Username}}';
   var SC_CAN_POST = {{.CanPost}};
-  var SC_TOKEN = '{{.Token}}';
   // 2.10.0: the page shows one room, named by ?room= (general by default).
   // Switching rooms reloads the page.
   var SC_ROOM = new URLSearchParams(location.search).get('room') || 'general';
@@ -1273,7 +1272,7 @@
     var t = new Date();
     calViewYear = t.getFullYear();
     calViewMonth = t.getMonth();
-    fetch('/dates?token=' + encodeURIComponent(SC_TOKEN) + '&' + ROOM_Q)
+    fetch('/dates?' + ROOM_Q)
       .then(function(r){ return r.json(); })
       .then(function(data){
         (data.dates || []).forEach(function(d){ calActivity[d.date] = d.count; });
@@ -1329,7 +1328,7 @@
       } else if (isImg) {
         openMdOverlay(f.id, f.filename, 'img');
       } else {
-        window.location.href = '/files/' + encodeURIComponent(f.id) + '/download?token=' + encodeURIComponent(SC_TOKEN);
+        window.location.href = '/files/' + encodeURIComponent(f.id) + '/download';
       }
     });
     container.appendChild(row);
@@ -1360,7 +1359,7 @@
     filtered.forEach(function(f) { appendFileRow(filesListEl, f); });
   }
   function refreshFiles() {
-    fetch('/files-list?token=' + encodeURIComponent(SC_TOKEN) + '&' + ROOM_Q)
+    fetch('/files-list?' + ROOM_Q)
       .then(function(r){ return r.json(); })
       .then(function(d){ renderFilesPanel(d.files || []); })
       .catch(function(){});
@@ -1403,7 +1402,7 @@
     var actions = document.createElement('span');
     var dl = document.createElement('a');
     dl.textContent = 'Download';
-    dl.href = '/files/' + encodeURIComponent(fileId) + '/download?token=' + encodeURIComponent(SC_TOKEN);
+    dl.href = '/files/' + encodeURIComponent(fileId) + '/download';
     dl.style.marginRight = '14px';
     dl.style.color = '#8b949e';
     dl.style.textDecoration = 'none';
@@ -1435,7 +1434,7 @@
       body.appendChild(im);
       return;
     }
-    fetch('/files/' + encodeURIComponent(fileId) + '/download?token=' + encodeURIComponent(SC_TOKEN))
+    fetch('/files/' + encodeURIComponent(fileId) + '/download')
       .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
       .then(function(text){
         if (text.length > 200 * 1024) { body.textContent = 'File too large for preview. Use Download.'; return; }
@@ -1610,8 +1609,7 @@
         if (id && !readSent.has(id)) {
           readSent.add(id);
           fetch('/messages/' + id + '/read', {
-            method: 'POST',
-            headers: { 'Authorization': 'Bearer ' + SC_TOKEN }
+            method: 'POST'
           }).catch(function() {});
         }
       }
@@ -2261,7 +2259,6 @@
         fetch('/files/upload', {
           method: 'POST',
           credentials: 'same-origin',
-          headers: SC_TOKEN ? { 'Authorization': 'Bearer ' + SC_TOKEN } : {},
           body: fd
         })
         .then(function(r) {
@@ -2318,7 +2315,7 @@
   // SSE
   var sseConnectedBefore = false;
   function connectSSE() {
-    var es = new EventSource('/events?token=' + encodeURIComponent(SC_TOKEN));
+    var es = new EventSource('/events');
 
     es.addEventListener('connected', function(e) {
       dot.className = 'dot connected';

@@ -46,7 +46,7 @@ func deliverWebhooks(msg Row) {
 		header := http.Header{}
 		header.Set("Content-Type", "application/json")
 		header.Set("X-SideChat-Event", "mention")
-		if secret := client.Str("webhook_secret"); secret != "" {
+		if secret := decField(client.Str("webhook_secret")); secret != "" {
 			mac := hmac.New(sha256.New, []byte(secret))
 			mac.Write(payload)
 			header.Set("X-SideChat-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
@@ -192,7 +192,7 @@ func handleWebhookSet(w http.ResponseWriter, r *http.Request) {
 		panic("Binding expected string, TypedArray, boolean, number, bigint or null") // an array, as bun throws
 	}
 	secret := uuidV4()
-	mustExec("UPDATE clients SET webhook_url = ?, webhook_secret = ? WHERE fingerprint = ?", s, secret, client.Get("fingerprint"))
+	mustExec("UPDATE clients SET webhook_url = ?, webhook_secret = ? WHERE fingerprint = ?", s, encField(secret), client.Get("fingerprint"))
 	logEvent("webhook.registered", "fingerprint", client.Get("fingerprint"), "url_host_hash", hashUrlHostShort(s))
 	writeJSON(w, 200, obj("url", s, "secret", secret))
 }

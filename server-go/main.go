@@ -37,7 +37,7 @@ const MCP_EXPECTED_CLIENT_BUILD_SHA = "4.5.0"
 // --- Config from env ---
 
 type config struct {
-	DBPath, FilesDir, ArchiveDir, InstallDir string
+	DBPath, FilesDir, InstallDir             string
 	Port, HTTPRedirectPort                   int
 	AdminUser, AdminPasswordHash             string
 	SessionTTLHours, MCPSessionTTLHours      int
@@ -79,7 +79,6 @@ func loadConfig() {
 	cfg = config{
 		DBPath:                envStr("DB_PATH", "/var/sidechat/sidechat.db"),
 		FilesDir:              envStr("FILES_DIR", "/var/sidechat/files"),
-		ArchiveDir:            envStr("ARCHIVE_DIR", "/var/sidechat/archives"),
 		InstallDir:            envStr("INSTALL_DIR", appDir+"/install"),
 		Port:                  envInt("PORT", 3000),
 		HTTPRedirectPort:      envInt("HTTP_REDIRECT_PORT", 80),
@@ -177,6 +176,10 @@ func main() {
 		hashPasswordCmd(os.Args[2:])
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "gen-key" {
+		genKeyCmd()
+		return
+	}
 	if wd, err := os.Getwd(); err == nil {
 		appDir = wd
 	}
@@ -188,6 +191,12 @@ func main() {
 	if err := initSchema(); err != nil {
 		fatal(err)
 	}
+	if err := loadDataKey(); err != nil {
+		fatal(err)
+	}
+	if err := prepareDataEncryption(); err != nil {
+		fatal(err)
+	}
 	loadVersion()
 	os.MkdirAll(cfg.FilesDir, 0o755)
 	runCleanup()
@@ -197,7 +206,6 @@ func main() {
 	}
 	every(5*time.Minute, sweepAuthRateLimit)
 	initMessageCounter()
-	every(ARCHIVE_INTERVAL, writeArchive)
 
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.Port))
 	if err != nil {
@@ -219,8 +227,8 @@ func main() {
 		fmt.Printf("HTTP redirect on :%d → https://%s\n", cfg.HTTPRedirectPort, cfg.CanonicalHost)
 	}
 
-	fmt.Printf("SideChat v2 running\n  Local:   http://localhost:%d\n  DB:      %s\n  Admin:   %s\n  Archive: %s (every 15 min)\n",
-		cfg.Port, cfg.DBPath, cfg.AdminUser, cfg.ArchiveDir)
+	fmt.Printf("SideChat v2 running\n  Local:   http://localhost:%d\n  DB:      %s\n  Admin:   %s\n",
+		cfg.Port, cfg.DBPath, cfg.AdminUser)
 	if cfg.MetricsToken == "" {
 		logError("  WARN: /metrics is public — set METRICS_TOKEN to gate it behind a bearer token")
 	}

@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -325,7 +326,7 @@ func handleFilesUpload(w http.ResponseWriter, r *http.Request) {
 	id := uuidV4()
 	storedName := id + strings.ToLower(nodeExtname(file.name))
 	mimeType := uploadMime(file.name)
-	if err := os.WriteFile(cfg.FilesDir+"/"+storedName, file.data, 0o666); err != nil {
+	if err := os.WriteFile(cfg.FilesDir+"/"+storedName, encFile(file.data), 0o666); err != nil {
 		panic(err)
 	}
 	dbName := file.name
@@ -391,7 +392,7 @@ func handleFilesCreate(w http.ResponseWriter, r *http.Request) {
 
 	id := uuidV4()
 	storedName := id + strings.ToLower(nodeExtname(filename))
-	if err := os.WriteFile(cfg.FilesDir+"/"+storedName, data, 0o666); err != nil {
+	if err := os.WriteFile(cfg.FilesDir+"/"+storedName, encFile(data), 0o666); err != nil {
 		panic(err)
 	}
 	mustExec("INSERT INTO files (id, filename, stored_name, size, mime_type, uploader, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -435,14 +436,16 @@ func handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 		errJSON(w, 404, "File not found")
 		return
 	}
-	f, err := os.Open(cfg.FilesDir + "/" + row.Str("stored_name"))
+	// Whole file in memory: uploads are capped (50 MB default) and may be encrypted.
+	raw, err := os.ReadFile(cfg.FilesDir + "/" + row.Str("stored_name"))
 	if err != nil {
 		errJSON(w, 404, "File not found on disk")
 		return
 	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || fi.IsDir() {
-		errJSON(w, 404, "File not found on disk")
+	data, err := decFile(raw)
+	if err != nil {
+		logError("file decrypt", row.Str("stored_name"), err)
+		errJSON(w, 500, "File could not be decrypted")
 		return
 	}
 
@@ -461,9 +464,9 @@ func handleFilesDownload(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", safeMime)
 	h.Set("Content-Disposition", disposition)
-	h.Set("Content-Length", row.Str("size"))
+	h.Set("Content-Length", strconv.Itoa(len(data)))
 	h.Set("X-Content-Type-Options", "nosniff")
-	io.Copy(w, f)
+	w.Write(data)
 }
 
 // GET /files-list — the sidebar's files panel: attached files in the

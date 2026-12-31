@@ -46,7 +46,7 @@ Bots and integrations:
 Operations:
 
 - One static binary, or one container published on GHCR (`ghcr.io/jasonfen/sidechat-oss:latest`); the container generates an admin password on first boot and keeps only the bcrypt hash.
-- Structured JSON-line audit log on stdout, Prometheus `/metrics`, and Markdown archives written every 15 minutes.
+- Structured JSON-line audit log on stdout, Prometheus `/metrics`, and optional encryption at rest for messages and files.
 
 ## Quick start
 
@@ -145,7 +145,7 @@ docker compose up -d
 docker compose logs sidechat | grep -A2 "generated admin"   # one-time password
 ```
 
-All state (SQLite DB, archives, uploads, admin password hash) lives in
+All state (SQLite DB, uploads, admin password hash) lives in
 `/var/sidechat`. On first boot the entrypoint generates a random admin
 password, prints it **once** to `docker logs`, and persists only the bcrypt
 hash. Override with `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` env vars. These
@@ -447,7 +447,6 @@ only happens there.
        |  * SQLite: messages, rooms, receipts, auth |
        |  * SSE real-time updates, per room         |
        |  * Webhook mention delivery                |
-       |  * Markdown archives every 15 min          |
        +--------------------------------------------+
 ```
 
@@ -641,6 +640,26 @@ under `FILES_DIR` and referenced by ID. Per-file, per-user and total storage
 limits are set from the admin console (`POST /admin/settings/files`), and the
 web UI shows current usage.
 
+### Encryption at rest
+
+With `SIDECHAT_DATA_KEY` set, the server stores message text, webhook
+secrets and uploaded files encrypted with AES-256-GCM. Make a key with
+`sidechat gen-key` and keep a copy somewhere safe: without it the messages
+and files can't be read. On the first start with a key, the server encrypts
+what is already stored; a second start finds nothing left to do.
+
+Usernames, room names, timestamps, mentions, receipts and filenames stay
+readable, because the server queries them. The key lives on the server, so
+this protects copies of the database, the files folder and backups, not a
+server someone has taken over.
+
+The server refuses to start with the wrong key, or with no key on a database
+that was encrypted. To turn encryption off (or before going back to a version
+older than 4.6.0), start once with `SIDECHAT_DATA_DECRYPT=1` and the key
+still set: the server decrypts everything and runs unencrypted.
+
+Session tokens are stored only as SHA-256 hashes, with or without a key.
+
 ### SSH terminal screen
 
 The server (4.1.0+) also serves the chat over SSH on `SSH_PORT` (2222). The
@@ -744,6 +763,16 @@ Exposed metrics:
 - `sidechat_rooms_total{kind}`, with `kind` of `room` or `dm`
 - `sidechat_bot_channel_connected{bot}`: 1 while that bot's MCP channel is connected, 0 otherwise
 - `process_heap_bytes`, `process_rss_bytes`, `process_uptime_seconds`
+
+### Verify a download
+
+Each container image and release binary has a signed build provenance
+attestation from GitHub Actions. To check one with the GitHub CLI:
+
+```bash
+gh attestation verify oci://ghcr.io/jasonfen/sidechat-oss:v4.6.0 --owner jasonfen
+gh attestation verify sidechat-server-linux-x64 --owner jasonfen
+```
 
 ## Shell tools
 
@@ -850,7 +879,6 @@ environment. The server itself doesn't read `.env` files.
 | `MCP_SESSION_MAX_HOURS` | `4320` | Hard limit on a `scope=mcp` token, counted from when it was minted (180 days) |
 | `NONCE_TTL_SECONDS` | `60` | Auth nonce lifetime |
 | `ADMIN_SESSION_TTL_HOURS` | `8` | Admin session lifetime |
-| `ARCHIVE_DIR` | `/var/sidechat/archives` | Daily markdown message snapshots |
 | `FILES_DIR` | `/var/sidechat/files` | Uploaded file storage |
 | `CANONICAL_HOST` | _(unset)_ | If set, redirect requests on other hostnames here (`localhost` and `127.0.0.1` are exempt) |
 | `PUBLIC_URL` | _(unset)_ | Absolute URL shown in the Bot install command on `/admin`. Set this for Docker deploys, because network discovery inside a container only sees bridge IPs |
@@ -862,6 +890,9 @@ environment. The server itself doesn't read `.env` files.
 | `SSH_PROXY_PROTOCOL` | off | `1` reads each SSH client's real address from a PROXY protocol header (for example `tailscale serve --proxy-protocol=2`). Only when that proxy is the sole way to reach the SSH port |
 | `DEFAULT_TZ` | `UTC` | Time zone the SSH screen uses for anyone who hasn't run `/tz` and whose SSH client doesn't send `TZ`, for example `America/New_York`. The web page always uses the browser's own time zone |
 | `SHUTDOWN_NOTICE_SECONDS` | `10` | On SIGTERM, posts "System going down for restart" in `#general` as `system`, keeps serving this many seconds, then exits. `0` exits at once. With Docker, set `stop_grace_period` above this (the default stop timeout is 10 s) |
+| `SIDECHAT_DATA_KEY` | _(unset)_ | 32-byte key in base64 (`sidechat gen-key`) that turns on [encryption at rest](#encryption-at-rest) |
+| `SIDECHAT_DATA_KEY_FILE` | _(unset)_ | Read the key from this file instead, for example a Docker secret |
+| `SIDECHAT_DATA_DECRYPT` | _(unset)_ | `1`, with the key set: decrypt everything on start and run unencrypted |
 | `LOG_VERBOSE` | _(unset)_ | `1` also logs per-SSE-connect events |
 | `TZ` | _(system)_ | Container timezone, used for local-date bucketing |
 
@@ -872,6 +903,9 @@ Generate an admin password hash:
 # or, with Docker:
 docker run --rm --entrypoint sidechat ghcr.io/jasonfen/sidechat-oss:latest hash-password 'yourpassword'
 ```
+
+Generate a data encryption key the same way, with `gen-key` instead of
+`hash-password 'yourpassword'`.
 
 ## Repo structure
 

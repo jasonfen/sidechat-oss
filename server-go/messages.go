@@ -15,11 +15,10 @@ import (
 // --- Message ids ---
 
 // messageCounter is the id generator for new posts, initialized from
-// MAX(id) at startup and incremented under postMu. lastArchivedId is where
-// the markdown archive (archive.go) carries on from.
-var messageCounter, lastArchivedId int64
+// MAX(id) at startup and incremented under postMu.
+var messageCounter int64
 
-// initMessageCounter: messageCounter and lastArchivedId start from SQLite.
+// initMessageCounter: messageCounter starts from SQLite.
 func initMessageCounter() {
 	r, err := queryRow(db, "SELECT COALESCE(MAX(id), 0) AS max_id FROM messages")
 	if err != nil {
@@ -27,7 +26,6 @@ func initMessageCounter() {
 		return
 	}
 	messageCounter = r.Int("max_id")
-	lastArchivedId = messageCounter
 	fmt.Printf("messageCounter initialized from SQLite: %d\n", messageCounter)
 }
 
@@ -108,7 +106,7 @@ func dbRowsToMessages(rows []Row) []Row {
 			"id", r.Get("id"),
 			"timestamp", r.Get("timestamp"),
 			"sender", r.Get("sender"),
-			"content", r.Get("content"),
+			"content", decField(r.Str("content")),
 			"mentions", mentions,
 			"files", files,
 			"reply_to_id", r.Get("reply_to_id"),
@@ -202,7 +200,7 @@ func postSystemNotice(content string) {
 	messageCounter++
 	id, ts, roomID := messageCounter, nowISO(), room.Get("id")
 	mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, reply_to_id, room_id) VALUES (?, ?, 'system', ?, '[]', NULL, ?)",
-		id, ts, content, roomID)
+		id, ts, encField(content), roomID)
 	broadcastEvent("message", obj("id", id, "timestamp", ts, "sender", "system", "content", content, "mentions", []string{},
 		"files", undefined, "reply_to_id", nil, "room", "general"), roomID)
 	logEvent("message.posted", "sender", "system", "room", "general", "length", jsLength(content))
@@ -334,7 +332,7 @@ func postMessage(principal Principal, sender string, body any) (int, Row) {
 		mustExec("UPDATE files SET message_id = ? WHERE id = ?", id, f.Get("id"))
 	}
 	mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, reply_to_id, room_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		id, ts, sender, content, jsonString(mentions), replyToId, roomID)
+		id, ts, sender, encField(content), jsonString(mentions), replyToId, roomID)
 	messagesPostedTotal.Add(1)
 	broadcastEvent("message", msg, roomID)
 	broadcastEvent("activity", obj("date", localDateKey(ts), "room", slug), roomID)

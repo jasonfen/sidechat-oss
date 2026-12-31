@@ -319,7 +319,41 @@ func initSchema() error {
 	if err := backfillReadGapV240(); err != nil {
 		fmt.Fprintln(os.Stderr, "[migration] read_gap_v2_4_0 backfill failed:", err)
 	}
+	if err := migrateTokenHashV460(); err != nil {
+		return fmt.Errorf("token_hash_v4_6_0: %w", err)
+	}
 	return nil
+}
+
+// One-time (4.6.0): session tables store tokenHash(token), not the token.
+// Hash the rows already there so nobody has to log in again. One transaction
+// with the marker, so a crash can't hash a row twice.
+func migrateTokenHashV460() error {
+	const markerKey = "migration_markers.token_hash_v4_6_0"
+	if r, err := queryRow(db, "SELECT 1 FROM settings WHERE key = ?", markerKey); err != nil || r != nil {
+		return err
+	}
+	var n int
+	err := withTx(func(tx *sql.Tx) error {
+		for _, table := range []string{"sessions", "admin_sessions", "observer_sessions"} {
+			rows, err := queryRows(tx, "SELECT id, token FROM "+table)
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				if _, err := tx.Exec("UPDATE "+table+" SET token = ? WHERE id = ?", tokenHash(r.Str("token")), r.Get("id")); err != nil {
+					return err
+				}
+				n++
+			}
+		}
+		_, err := tx.Exec("INSERT INTO settings (key, value) VALUES (?, ?)", markerKey, jsonString(obj("completed_at", nowISO(), "hashed", n)))
+		return err
+	})
+	if err == nil {
+		fmt.Printf("[migration] token_hash_v4_6_0: hashed %d session tokens\n", n)
+	}
+	return err
 }
 
 func activeNames(q querier) ([]string, error) {

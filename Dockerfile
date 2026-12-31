@@ -40,7 +40,6 @@ USER bun
 
 ENV PORT=3000 \
     DB_PATH=/var/sidechat/sidechat.db \
-    ARCHIVE_DIR=/var/sidechat/archives \
     FILES_DIR=/var/sidechat/files \
     ADMIN_USER=admin
 

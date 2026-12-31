@@ -34,6 +34,7 @@ await obs.press("#msg-input", "Enter");
 await obs.waitForSelector("text=hello from the browser");
 const mine = (await (await api("GET", "/messages?room=general", { tok: "tok-bot1" })).json()).messages.find(m => m.content === "hello from the browser");
 ok(mine && mine.room === "general", "the UI posts into the current room");
+ok(!(await obs.content()).includes("tok-obs"), "the session token is not in the page (4.6.0: the cookie does the work)");
 
 // A room obs can't read never reaches the page.
 await api("POST", "/message", { tok: "tok-bot1", body: { content: "ops-only secret", room: "ops" } });

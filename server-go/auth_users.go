@@ -91,7 +91,7 @@ func adminSessionIdShort(token string) any {
 	if token == "" {
 		return undefined
 	}
-	return token[:min(6, len(token))]
+	return tokenHash(token)[:6]
 }
 
 // --- Observer (User) sessions ---
@@ -103,7 +103,7 @@ const observerSessionSQL = `SELECT os.*, o.username, o.status, o.can_post, o.rol
        WHERE os.token = ? AND o.status = 'active' AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`
 
 func activeObserverSession(token string) Row {
-	return mustRow(observerSessionSQL, token)
+	return mustRow(observerSessionSQL, tokenHash(token))
 }
 
 func touchObserver(r *http.Request, observerID any) {
@@ -242,7 +242,7 @@ func requireObserver(next http.HandlerFunc) http.HandlerFunc {
 		session := mustRow(`SELECT os.*, o.username, o.status, o.can_post, o.role
      FROM observer_sessions os
      JOIN observers o ON o.id = os.observer_id
-     WHERE os.token = ? AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`, token)
+     WHERE os.token = ? AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`, tokenHash(token))
 		if session == nil || session.Str("status") == "revoked" {
 			redirect(w, "/watch/login", 302)
 			return
@@ -262,7 +262,7 @@ func requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 			session := mustRow(`SELECT os.observer_id, os.expires_at, o.username, o.role, o.status
        FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
-       WHERE os.token = ? AND (os.expires_at IS NULL OR os.expires_at > ?)`, token, nowISO())
+       WHERE os.token = ? AND (os.expires_at IS NULL OR os.expires_at > ?)`, tokenHash(token), nowISO())
 			if session != nil && session.Str("role") == "admin" && session.Str("status") == "active" {
 				s := st(r)
 				s.adminObserverID, s.adminUsername, s.adminSessionToken = session.Get("observer_id"), session.Str("username"), token
@@ -282,7 +282,7 @@ func requireObserverAny(next http.HandlerFunc) http.HandlerFunc {
 			session := mustRow(`SELECT os.observer_id, os.expires_at, o.username, o.role, o.status
        FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
-       WHERE os.token = ? AND (os.expires_at IS NULL OR os.expires_at > ?)`, token, nowISO())
+       WHERE os.token = ? AND (os.expires_at IS NULL OR os.expires_at > ?)`, tokenHash(token), nowISO())
 			if session != nil && session.Str("status") == "active" {
 				s := st(r)
 				s.observerUsername, s.observerRole = session.Str("username"), session.Str("role")
@@ -302,7 +302,7 @@ func handleWatchLoginPage(w http.ResponseWriter, r *http.Request) {
 		if mustRow(`SELECT os.*, o.status FROM observer_sessions os
        JOIN observers o ON o.id = os.observer_id
        WHERE os.token = ? AND o.status = 'active'
-       AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`, token) != nil {
+       AND (os.expires_at IS NULL OR os.expires_at > strftime('%Y-%m-%dT%H:%M:%fZ','now'))`, tokenHash(token)) != nil {
 			redirect(w, "/", 302)
 			return
 		}
@@ -361,7 +361,7 @@ func handleWatchLogin(w http.ResponseWriter, r *http.Request) {
 	logEvent("observer.login.ok", "username", observer.Get("username"), "ip", ip)
 	token := randHex(32)
 	expiresAt := isoTime(time.Now().Add(30 * 24 * time.Hour))
-	mustExec("INSERT INTO observer_sessions (token, observer_id, created_at, expires_at) VALUES (?, ?, ?, ?)", token, observer.Get("id"), nowISO(), expiresAt)
+	mustExec("INSERT INTO observer_sessions (token, observer_id, created_at, expires_at) VALUES (?, ?, ?, ?)", tokenHash(token), observer.Get("id"), nowISO(), expiresAt)
 	setCookie(w, "observer_session", token, -1, isRequestSecure(r), "Strict")
 	writeJSON(w, 200, obj("ok", true))
 }
@@ -369,7 +369,7 @@ func handleWatchLogin(w http.ResponseWriter, r *http.Request) {
 // POST /watch/logout
 func handleWatchLogout(w http.ResponseWriter, r *http.Request) {
 	if token := getCookie(r, "observer_session"); token != "" {
-		mustExec("DELETE FROM observer_sessions WHERE token = ?", token)
+		mustExec("DELETE FROM observer_sessions WHERE token = ?", tokenHash(token))
 	}
 	deleteCookie(w, "observer_session")
 	logEvent("observer.logout", "username", st(r).observer.Get("username"), "ip", getClientIP(r))
@@ -429,7 +429,7 @@ func handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 	token := randHex(32)
 	now := time.Now()
 	mustExec("INSERT INTO observer_sessions (token, observer_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-		token, observer.Get("id"), isoTime(now), isoTime(now.Add(hours(cfg.AdminSessionTTLHours))))
+		tokenHash(token), observer.Get("id"), isoTime(now), isoTime(now.Add(hours(cfg.AdminSessionTTLHours))))
 	mustExec("UPDATE observers SET last_seen = ?, last_ip = ? WHERE id = ?", isoTime(now), ip, observer.Get("id"))
 	setCookie(w, "observer_session", token, -1, isRequestSecure(r), "Strict")
 	logEvent("admin.login.ok", "ip", ip, "observer_id", observer.Get("id"), "username", observer.Get("username"), "admin_session_id", adminSessionIdShort(token))
@@ -439,7 +439,7 @@ func handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 // POST /admin/logout
 func handleAdminLogout(w http.ResponseWriter, r *http.Request) {
 	if token := getCookie(r, "observer_session"); token != "" {
-		mustExec("DELETE FROM observer_sessions WHERE token = ?", token)
+		mustExec("DELETE FROM observer_sessions WHERE token = ?", tokenHash(token))
 	}
 	deleteCookie(w, "observer_session")
 	s := st(r)

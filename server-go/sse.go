@@ -15,7 +15,7 @@ import (
 // token) so a superuser toggle or a demotion applies to open streams at once.
 type sseClient struct {
 	username      string
-	observerToken string // "" for bots
+	observerToken string // the session's stored token hash; "" for bots
 	observerID    int64  // SSH screen (4.1.0): the User, re-read per event; 0 for /events
 
 	mu    sync.Mutex
@@ -159,7 +159,7 @@ func handleEvents(w http.ResponseWriter, r *http.Request) {
 	if s.client != nil {
 		username, canPost = s.client.Str("name"), truthy(s.client.Get("can_post"))
 	} else if s.observer != nil {
-		username, canPost, observerToken = s.observer.Str("username"), truthy(s.observer.Get("can_post")), s.observer.Str("token")
+		username, canPost, observerToken = s.observer.Str("username"), truthy(s.observer.Get("can_post")), s.observer.Str("token") // the stored hash
 	}
 
 	sseMu.Lock()

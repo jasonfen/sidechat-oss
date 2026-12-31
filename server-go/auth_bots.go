@@ -203,7 +203,7 @@ func mcpCapAt(session Row) (time.Time, bool) {
 // most once a day per session.
 func lookupBotSession(token string) Row {
 	now := time.Now()
-	session := mustRow("SELECT * FROM sessions WHERE token = ? AND expires_at > ?", token, isoTime(now))
+	session := mustRow("SELECT * FROM sessions WHERE token = ? AND expires_at > ?", tokenHash(token), isoTime(now))
 	if session != nil && session.Str("scope") == "mcp" {
 		capAt, ok1 := mcpCapAt(session)
 		expires, ok2 := parseISO(session.Str("expires_at"))
@@ -412,7 +412,7 @@ func handleAuthToken(w http.ResponseWriter, r *http.Request) {
 	}
 	expiresAt := isoTime(now.Add(hours(ttl)))
 	mustExec("INSERT INTO sessions (token, fingerprint, expires_at, created_at, scope) VALUES (?, ?, ?, ?, ?)",
-		token, sqlArg(fp), expiresAt, isoTime(now), scope)
+		tokenHash(token), sqlArg(fp), expiresAt, isoTime(now), scope)
 
 	var clientVersion any // null when the header is absent
 	if v := r.Header.Values("X-SideChat-Client-Version"); len(v) > 0 {

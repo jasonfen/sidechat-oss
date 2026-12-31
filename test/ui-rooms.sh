@@ -11,7 +11,7 @@ set -e
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 D=$(mktemp -d); trap 'kill $SPID 2>/dev/null; rm -rf "$D"' EXIT
 P=$((20000 + RANDOM)); export UI_BASE=http://127.0.0.1:$P
-E="DB_PATH=$D/db FILES_DIR=$D/f ARCHIVE_DIR=$D/a PORT=$P SSH_PORT=$((20000 + RANDOM)) ADMIN_USER=boss SHUTDOWN_NOTICE_SECONDS=0"
+E="DB_PATH=$D/db FILES_DIR=$D/f PORT=$P SSH_PORT=$((20000 + RANDOM)) ADMIN_USER=boss SHUTDOWN_NOTICE_SECONDS=0"
 boot(){ (cd "$REPO" && exec env $E ${SIDECHAT_SERVER_CMD:-bun server.ts} > "$D/log" 2>&1) & SPID=$!; for i in $(seq 60); do curl -s -m1 -o /dev/null "$UI_BASE/health" && return; sleep 0.2; done; echo "server did not start"; cat "$D/log"; exit 1; }
 boot; kill $SPID; wait $SPID 2>/dev/null || true
 python3 - "$D/db" <<'PY'
@@ -22,7 +22,7 @@ d.execute("INSERT INTO sessions (token,fingerprint,expires_at,created_at) VALUES
 for u,r in (('obs','observer'),('boss','admin')):
     d.execute("INSERT INTO observers (username,password_hash,created_at,role) VALUES (?,?,?,?)",(u,'x',n,r))
     d.execute("INSERT INTO observer_sessions (token,observer_id,created_at,expires_at) VALUES (?,(SELECT id FROM observers WHERE username=?),?,?)",('tok-'+u,u,n,far))
-d.execute("DELETE FROM room_members"); d.execute("DELETE FROM rooms"); d.execute("DELETE FROM settings WHERE key='migration_markers.rooms_v2_9_0'")
+d.execute("DELETE FROM room_members"); d.execute("DELETE FROM rooms"); d.execute("DELETE FROM settings WHERE key IN ('migration_markers.rooms_v2_9_0','migration_markers.token_hash_v4_6_0')")  # raw tokens: the next boot hashes them
 d.commit()
 PY
 boot

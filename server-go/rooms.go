@@ -584,7 +584,7 @@ func handleAdminSuperuser(w http.ResponseWriter, r *http.Request) {
 	if on {
 		v = 1
 	}
-	mustExec("UPDATE observer_sessions SET superuser = ? WHERE token = ?", v, s.adminSessionToken)
+	mustExec("UPDATE observer_sessions SET superuser = ? WHERE token = ?", v, tokenHash(s.adminSessionToken))
 	logEvent("superuser.toggled", "admin", s.adminUsername, "on", on, "admin_session_id", adminSessionIdShort(s.adminSessionToken))
 	notifyRoomsChanged([]string{s.adminUsername})
 	writeJSON(w, 200, obj("superuser", on))

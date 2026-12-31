@@ -38,6 +38,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write      # signed build provenance (attestations)
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -55,6 +57,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - uses: docker/build-push-action@v5
+        id: push
         with:
           context: .
           push: true
@@ -67,10 +70,20 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      # Signed provenance for the image: `gh attestation verify
+      # oci://ghcr.io/jasonfen/sidechat-oss:vX.Y.Z --owner jasonfen`.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/jasonfen/sidechat-oss
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
   mcp-binaries:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -104,6 +117,11 @@ jobs:
           done
           (cd dist/mcp && sha256sum sidechat-mcp-* sidechat-server-* > SHA256SUMS)
           ls -lh dist/mcp
+
+      # Signed provenance for each binary: `gh attestation verify <file> --owner jasonfen`.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/mcp/sidechat-*
 
       - uses: actions/upload-artifact@v4
         with:

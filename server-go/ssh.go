@@ -351,6 +351,7 @@ func startSSH() (stop func()) {
 		return func() {}
 	}
 	srv.HandshakeTimeout = 30 * time.Second
+	srv.ServerConfigCallback = func(ssh.Context) *gossh.ServerConfig { return sshServerConfig() }
 	// Only with a proxy that is the sole way in: whatever reaches the port
 	// directly could otherwise claim any source address.
 	srv.EnableProxyProtocol = cfg.SSHProxyProtocol
@@ -383,4 +384,24 @@ func startSSH() (stop func()) {
 		}
 		srv.Close()
 	}
+}
+
+// sshServerConfig is x/crypto's default set minus everything SHA-1: the
+// group14-sha1 key exchange, hmac-sha1 MACs and ssh-rsa signatures
+// (rsa-sha2-256/512 keys still work). OpenSSH has defaulted to the
+// remaining ones for years.
+func sshServerConfig() *gossh.ServerConfig {
+	noSHA1 := func(list []string) []string {
+		var out []string
+		for _, a := range list {
+			if !strings.Contains(a, "sha1") && a != gossh.KeyAlgoRSA && a != gossh.CertAlgoRSAv01 {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	algs := gossh.SupportedAlgorithms()
+	c := &gossh.ServerConfig{PublicKeyAuthAlgorithms: noSHA1(algs.PublicKeyAuths)}
+	c.KeyExchanges, c.MACs = noSHA1(algs.KeyExchanges), noSHA1(algs.MACs)
+	return c
 }

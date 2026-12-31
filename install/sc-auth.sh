@@ -56,10 +56,13 @@ if [[ -z "$TOKEN" || "$TOKEN" == "null" ]]; then
 fi
 
 # Update config with token (replace existing TOKEN line or append)
+# The token is a login: keep the file readable by this user only.
+umask 077
 if grep -q '^TOKEN=' "$CONFIG"; then
   sed "s|^TOKEN=.*|TOKEN=$TOKEN|" "$CONFIG" > "$CONFIG.tmp" && mv "$CONFIG.tmp" "$CONFIG"
 else
   echo "TOKEN=$TOKEN" >> "$CONFIG"
 fi
+chmod 600 "$CONFIG"
 
 echo "Authenticated. Token stored in $CONFIG"

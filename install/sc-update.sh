@@ -24,6 +24,7 @@ if [[ ! -f "$CONFIG" ]]; then
   exit 1
 fi
 
+chmod 600 "$CONFIG"  # 4.6.0: installs before this left the token world-readable
 source "$CONFIG"
 
 if [[ -z "${SERVER_URL:-}" ]]; then

@@ -3,7 +3,7 @@
 # scripts against a throwaway server. Run: bash test/clients-rooms.sh
 cd "$(dirname "$0")/.." || exit 1
 D=$(mktemp -d); trap 'kill $SPID 2>/dev/null; rm -rf "$D"; rm -f /tmp/.sc-cursor-bot2' EXIT
-P=$((20000 + RANDOM)); B=http://127.0.0.1:$P; E="DB_PATH=$D/db FILES_DIR=$D/f ARCHIVE_DIR=$D/a PORT=$P SSH_PORT=$((20000 + RANDOM)) ADMIN_USER=boss SHUTDOWN_NOTICE_SECONDS=0"
+P=$((20000 + RANDOM)); B=http://127.0.0.1:$P; E="DB_PATH=$D/db FILES_DIR=$D/f PORT=$P SSH_PORT=$((20000 + RANDOM)) ADMIN_USER=boss SHUTDOWN_NOTICE_SECONDS=0"
 boot(){ (exec env $E ${SIDECHAT_SERVER_CMD:-bun server.ts} > $D/log 2>&1) & SPID=$!; for i in $(seq 60); do curl -s -m1 -o /dev/null $B/health && return; sleep 0.2; done; echo noboot; exit 1; }
 boot; kill $SPID; wait $SPID 2>/dev/null
 python3 - $D/db <<'PY'
@@ -15,7 +15,7 @@ for i,b in enumerate(('bot1','bot2')):
     d.execute("INSERT INTO sessions (token,fingerprint,expires_at,created_at) VALUES (?,?,?,?)",('full-'+b,'fp'+b,far,n))
 d.execute("INSERT INTO observers (username,password_hash,created_at,role) VALUES ('boss','x',?,'admin')",(n,))
 d.execute("INSERT INTO observer_sessions (token,observer_id,created_at,expires_at) VALUES ('tok-boss',1,?,?)",(n,far))
-d.execute("DELETE FROM room_members"); d.execute("DELETE FROM rooms"); d.execute("DELETE FROM settings WHERE key='migration_markers.rooms_v2_9_0'"); d.commit()
+d.execute("DELETE FROM room_members"); d.execute("DELETE FROM rooms"); d.execute("DELETE FROM settings WHERE key IN ('migration_markers.rooms_v2_9_0','migration_markers.token_hash_v4_6_0')"); d.commit()  # raw tokens, as before 4.6.0: the next boot hashes them
 PY
 boot
 ok(){ if eval "$1"; then echo "PASS $2"; else echo "FAIL $2"; FAILS=1; fi; }
