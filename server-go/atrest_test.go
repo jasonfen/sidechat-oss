@@ -20,6 +20,7 @@ func TestDataEncryption(t *testing.T) {
 	mustExec("UPDATE clients SET webhook_secret = 'hook-secret' WHERE name = 'bot1'")
 	mustExec("INSERT INTO files (id, filename, stored_name, size, uploader, uploaded_at) VALUES ('f1', 'a.txt', 'f1.txt', 9, 'bot1', ?)", nowISO())
 	os.WriteFile(cfg.FilesDir+"/f1.txt", []byte("file body"), 0o600)
+	os.WriteFile(cfg.FilesDir+"/orphan.md", []byte("no row for me"), 0o600) // a failed upload's leftover
 
 	key := func(k string) {
 		t.Helper()
@@ -50,6 +51,9 @@ func TestDataEncryption(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(cfg.FilesDir + "/f1.txt"); !bytes.HasPrefix(b, fileMagic) || bytes.Contains(b, []byte("file body")) {
 		t.Errorf("file stored as %q", b)
+	}
+	if b, _ := os.ReadFile(cfg.FilesDir + "/orphan.md"); !bytes.HasPrefix(b, fileMagic) {
+		t.Errorf("orphan file left plaintext: %q", b)
 	}
 	msgs := dbRowsToMessages(mustRows("SELECT " + MSG_COLS + " FROM messages ORDER BY id"))
 	if msgs[0].Get("content") != "hello secret" || msgs[1].Get("content") != "enc1:typed by a person" {

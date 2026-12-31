@@ -186,11 +186,17 @@ func recodeData(encrypt bool) (int, error) {
 			last = rows[len(rows)-1].Int("id")
 		}
 	}
-	for _, f := range mustRows("SELECT stored_name FROM files") {
-		path := cfg.FilesDir + "/" + f.Str("stored_name")
+	// Every file in the folder, not just those with a row: leftovers from
+	// failed uploads hold user data too.
+	entries, _ := os.ReadDir(cfg.FilesDir)
+	for _, e := range entries {
+		if !e.Type().IsRegular() || strings.HasSuffix(e.Name(), ".tmp") {
+			continue
+		}
+		path := cfg.FilesDir + "/" + e.Name()
 		b, err := os.ReadFile(path)
 		if err != nil {
-			continue // orphaned row; the download already 404s
+			return total, err
 		}
 		isEnc := bytes.HasPrefix(b, fileMagic)
 		if encrypt == isEnc {
