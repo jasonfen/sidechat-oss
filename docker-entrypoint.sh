@@ -1,6 +1,12 @@
 #!/bin/sh
 set -eu
 
+# A split frontend (5.0.0) serves SSH only: no admin login, and the backend
+# owns the data directory.
+if [ "${SIDECHAT_ROLE:-all}" = frontend ]; then
+  exec "$@"
+fi
+
 DATA_DIR="$(dirname "${DB_PATH:-/var/sidechat/sidechat.db}")"
 HASH_FILE="${DATA_DIR}/admin_password.hash"
 mkdir -p "$DATA_DIR"
