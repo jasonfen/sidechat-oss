@@ -1,0 +1,161 @@
+package main
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	gossh "golang.org/x/crypto/ssh"
+)
+
+// 5.0.0: a backend and a frontend from the same binary. The SSH session must
+// survive a backend restart, and writes and events must cross between them.
+func TestSplitRoles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds and runs the server twice")
+	}
+	dir := t.TempDir()
+	t.Cleanup(func() {
+		if t.Failed() {
+			for _, n := range []string{"backend", "frontend", "backend2"} {
+				b, _ := os.ReadFile(filepath.Join(dir, n+".log"))
+				t.Logf("--- %s.log\n%s", n, b)
+			}
+		}
+	})
+	bin := filepath.Join(dir, "sidechat")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	freePort := func() int {
+		l, _ := net.Listen("tcp", "127.0.0.1:0")
+		defer l.Close()
+		return l.Addr().(*net.TCPAddr).Port
+	}
+	bPort, fPort, sshPort := freePort(), freePort(), freePort()
+	dbPath := filepath.Join(dir, "data", "sidechat.db")
+	os.MkdirAll(filepath.Dir(dbPath), 0o755)
+	token := strings.Repeat("t0k3n", 8)
+	env := []string{"DB_PATH=" + dbPath, "FILES_DIR=" + filepath.Join(dir, "data", "files"), "SIDECHAT_INTERNAL_TOKEN=" + token,
+		"SHUTDOWN_NOTICE_SECONDS=0", "HTTP_REDIRECT_PORT=0"}
+	start := func(name string, extra ...string) *exec.Cmd {
+		c := exec.Command(bin)
+		c.Dir = dir
+		c.Env = append(append(os.Environ(), env...), extra...)
+		log, _ := os.Create(filepath.Join(dir, name+".log"))
+		c.Stdout, c.Stderr = log, log
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+		return c
+	}
+	waitHealth := func(port int) {
+		for i := 0; i < 100; i++ {
+			if r, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port)); err == nil {
+				r.Body.Close()
+				if r.StatusCode == 200 {
+					return
+				}
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("nothing healthy on %d", port)
+	}
+	backendEnv := []string{"SIDECHAT_ROLE=backend", fmt.Sprintf("PORT=%d", bPort)}
+	backend := start("backend", backendEnv...)
+	waitHealth(bPort)
+
+	// Users and a key, written straight to the shared database.
+	loadConfig()
+	if err := openDB(dbPath); err != nil {
+		t.Fatal(err)
+	}
+	now := nowISO()
+	mustExec("INSERT INTO observers (username, password_hash, created_at) VALUES ('alice', 'x', ?), ('bob', 'x', ?)", now, now)
+	alice := mustRow("SELECT id FROM observers WHERE username = 'alice'").Int("id")
+	bob := mustRow("SELECT id FROM observers WHERE username = 'bob'").Int("id")
+	mustExec("INSERT OR IGNORE INTO room_members (room_id, username, role, added_by, added_at) VALUES (1, 'alice', 'member', 'boss', ?), (1, 'bob', 'member', 'boss', ?)", now, now)
+	k, line := newTestKey(t)
+	if status, body := linkKey(alice, line, nil, "alice"); status != 201 && status != 200 {
+		t.Fatalf("link: %d %v", status, body)
+	}
+
+	start("frontend", "SIDECHAT_ROLE=frontend", fmt.Sprintf("PORT=%d", fPort), fmt.Sprintf("SSH_PORT=%d", sshPort),
+		fmt.Sprintf("SIDECHAT_BACKEND_URL=http://127.0.0.1:%d", bPort))
+	waitHealth(fPort)
+	var c *gossh.Client
+	for i := 0; ; i++ {
+		var err error
+		c, err = gossh.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", sshPort), &gossh.ClientConfig{User: "x",
+			Auth: []gossh.AuthMethod{gossh.PublicKeys(k)}, HostKeyCallback: gossh.InsecureIgnoreHostKey(), Timeout: 2 * time.Second})
+		if err == nil {
+			break
+		}
+		if i > 50 {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	defer c.Close()
+	sess, out, key := openShell(t, c)
+	defer sess.Close()
+
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			if ok() {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("%s\nscreen:\n%s", what, out.String())
+	}
+	posted := func(sender, text string) func() bool {
+		return func() bool {
+			for _, r := range mustRows("SELECT content FROM messages WHERE sender = ?", sender) {
+				if decField(r.Str("content")) == text {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	bobSays := func(text string) {
+		t.Helper()
+		cfg.Role, cfg.BackendURL, cfg.InternalToken = roleFrontend, fmt.Sprintf("http://127.0.0.1:%d", bPort), token
+		defer func() { cfg.Role = roleAll }()
+		if status, resp := backendCall(obj("op", "post", "observer_id", bob, "body", map[string]any{"content": text, "room": float64(1)})); status != 201 {
+			t.Fatalf("bob's post: %d %v", status, resp)
+		}
+	}
+
+	waitFor("the screen never drew", func() bool { return strings.Contains(out.String(), "#general") })
+	key("hello from the frontend\r")
+	waitFor("the SSH post never reached the database", posted("alice", "hello from the frontend"))
+	bobSays("hi alice")
+	waitFor("bob's message never reached the SSH screen", func() bool { return strings.Contains(out.String(), "hi alice") })
+
+	// Restart the backend: the SSH session stays up and catches up.
+	backend.Process.Signal(syscall.SIGTERM)
+	backend.Wait()
+	key("sent while down\r")
+	waitFor("the screen should say the backend is away", func() bool { return strings.Contains(out.String(), "restarting") })
+	start("backend2", backendEnv...)
+	waitHealth(bPort)
+	time.Sleep(2500 * time.Millisecond) // the relay reconnects every 2 s
+	key("\x15after the restart\r") // ^U clears the kept draft
+	waitFor("posting after the backend restart failed", posted("alice", "after the restart"))
+	bobSays("welcome back")
+	waitFor("events stopped after the backend restart", func() bool { return strings.Contains(out.String(), "welcome back") })
+	if n := len(mustRows("SELECT id FROM messages WHERE content = 'sent while down'")); n != 0 {
+		t.Fatal("a post made while the backend was down should not be stored")
+	}
+}

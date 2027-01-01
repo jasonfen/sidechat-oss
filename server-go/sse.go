@@ -17,6 +17,7 @@ type sseClient struct {
 	username      string
 	observerToken string // the session's stored token hash; "" for bots
 	observerID    int64  // SSH screen (4.1.0): the User, re-read per event; 0 for /events
+	relay         bool   // a split frontend's /internal/events (5.0.0): gets every delivery
 
 	mu    sync.Mutex
 	queue []sseEvent    // unbounded, like Bun's stream buffer
@@ -63,7 +64,7 @@ func sseClientCount() int {
 	defer sseMu.Unlock()
 	n := 0
 	for sc := range sseClients {
-		if sc.observerID == 0 {
+		if sc.observerID == 0 && !sc.relay {
 			n++
 		}
 	}
@@ -109,8 +110,11 @@ func ssePrincipal(sc *sseClient) Principal {
 func broadcastEvent(event string, data any, roomId any) {
 	room := getRoom(roomId)
 	payload := jsonString(data)
+	if room != nil {
+		relay(relayEnv{Kind: "room", Event: event, Data: payload, RoomID: room.Int("id")})
+	}
 	for _, sc := range sseSnapshot() {
-		if roomAccess(ssePrincipal(sc), room) != "none" {
+		if !sc.relay && roomAccess(ssePrincipal(sc), room) != "none" {
 			sc.send(event, payload)
 		}
 	}
@@ -123,6 +127,7 @@ func notifyRoomsChanged(usernames []string) {
 	for _, u := range usernames {
 		set[u] = true
 	}
+	relay(relayEnv{Kind: "users", Users: usernames})
 	payload := jsonString(obj("changed", true))
 	for _, sc := range sseSnapshot() {
 		if set[sc.username] {
@@ -134,6 +139,7 @@ func notifyRoomsChanged(usernames []string) {
 // notifyAdminsRoomsChanged: superuser mode changes the room list of every
 // room, so admins' open streams get told too.
 func notifyAdminsRoomsChanged() {
+	relay(relayEnv{Kind: "admins"})
 	payload := jsonString(obj("changed", true))
 	for _, sc := range sseSnapshot() {
 		if sc.observerToken != "" && ssePrincipal(sc).Admin {

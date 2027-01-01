@@ -45,9 +45,10 @@ type config struct {
 	NonceTTLSeconds                          int
 	CanonicalHost, MetricsToken, PublicURL   string
 	SSHPort                                  int
-	SSHPublicPort                            int  // the port people connect to (e.g. 22 when Tailscale maps it); shown on /keys
-	ShutdownNoticeSeconds                    int  // on SIGTERM: post a notice in general, keep serving this long, then exit (0 = exit at once)
-	SSHProxyProtocol                         bool // a proxy in front (tailscale serve --proxy-protocol=2) sends each client's real address
+	SSHPublicPort                            int    // the port people connect to (e.g. 22 when Tailscale maps it); shown on /keys
+	ShutdownNoticeSeconds                    int    // on SIGTERM: post a notice in general, keep serving this long, then exit (0 = exit at once)
+	SSHProxyProtocol                         bool   // a proxy in front (tailscale serve --proxy-protocol=2) sends each client's real address
+	Role, BackendURL, InternalToken          string // 5.0.0 split: SIDECHAT_ROLE all|backend|frontend (role.go)
 }
 
 var cfg config
@@ -96,6 +97,9 @@ func loadConfig() {
 		SSHPublicPort:         envInt("SSH_PUBLIC_PORT", envInt("SSH_PORT", 2222)),
 		SSHProxyProtocol:      envStr("SSH_PROXY_PROTOCOL", "") == "1",
 		ShutdownNoticeSeconds: envInt("SHUTDOWN_NOTICE_SECONDS", 10),
+		Role:                  envStr("SIDECHAT_ROLE", roleAll),
+		BackendURL:            envStr("SIDECHAT_BACKEND_URL", ""),
+		InternalToken:         envStr("SIDECHAT_INTERNAL_TOKEN", ""),
 	}
 }
 
@@ -184,6 +188,13 @@ func main() {
 		appDir = wd
 	}
 	loadConfig()
+	if err := checkRole(); err != nil {
+		fatal(err)
+	}
+	if cfg.Role == roleFrontend {
+		runFrontend()
+		return
+	}
 
 	if err := openDB(cfg.DBPath); err != nil {
 		fatal(err)
@@ -232,7 +243,13 @@ func main() {
 	if cfg.MetricsToken == "" {
 		logError("  WARN: /metrics is public — set METRICS_TOKEN to gate it behind a bearer token")
 	}
-	stopSSH := startSSH()
+	stopSSH := func() {}
+	if cfg.Role == roleBackend {
+		loadHostFP() // the frontend serves SSH; /keys still shows its host key
+		fmt.Println("  Role:    backend (SSH is served by the frontend)")
+	} else {
+		stopSSH = startSSH()
+	}
 
 	// SIGTERM/SIGINT: post a notice in general and keep serving for
 	// ShutdownNoticeSeconds so everyone sees it, then tell SSH sessions and

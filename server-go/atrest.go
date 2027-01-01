@@ -119,19 +119,28 @@ func decFile(b []byte) ([]byte, error) {
 // encrypts whatever is still plaintext (resumable: done rows are skipped);
 // with SIDECHAT_DATA_DECRYPT=1 too it decrypts everything and runs with
 // encryption off, the way back to a pre-4.6.0 build.
-func prepareDataEncryption() error {
+// verifyDataKey refuses a missing or wrong key for an encrypted database.
+func verifyDataKey() error {
 	check := mustRow("SELECT value FROM settings WHERE key = ?", dataKeyCheckKey)
-	if dataAEAD == nil {
-		if check != nil {
-			return errors.New("this database is encrypted: set SIDECHAT_DATA_KEY")
-		}
-		return nil
+	if dataAEAD == nil && check != nil {
+		return errors.New("this database is encrypted: set SIDECHAT_DATA_KEY")
 	}
-	if check != nil {
+	if dataAEAD != nil && check != nil {
 		if _, ok := openField(check.Str("value")); !ok {
 			return errors.New("SIDECHAT_DATA_KEY does not match the key this database was encrypted with")
 		}
 	}
+	return nil
+}
+
+func prepareDataEncryption() error {
+	if err := verifyDataKey(); err != nil {
+		return err
+	}
+	if dataAEAD == nil {
+		return nil
+	}
+	check := mustRow("SELECT value FROM settings WHERE key = ?", dataKeyCheckKey)
 	if envStr("SIDECHAT_DATA_DECRYPT", "") == "1" {
 		n, err := recodeData(false)
 		if err != nil {

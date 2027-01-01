@@ -149,6 +149,9 @@ type kickMsg struct{}
 // (fp != ""), telling them why. The connection is closed a moment later if
 // the screen hasn't quit by then.
 func sshKick(observerID int64, fp, reason string) {
+	if observerID != 0 || fp != "" { // a split frontend holds the sessions; a restart's kick-all stays local
+		relay(relayEnv{Kind: "kick", ObserverID: observerID, FP: fp, Reason: reason})
+	}
 	sshMu.Lock()
 	var hit []*sshLive
 	for l := range sshLives {
@@ -363,6 +366,16 @@ func sshAfter(next ssh.Handler) ssh.Handler {
 // can check it before typing a password into the first connect.
 var sshHostFP string
 
+func hostKeyPath() string { return filepath.Join(filepath.Dir(cfg.DBPath), "ssh_host_ed25519") }
+
+func loadHostFP() {
+	if pem, err := os.ReadFile(hostKeyPath()); err == nil {
+		if signer, err := gossh.ParsePrivateKey(pem); err == nil {
+			sshHostFP = gossh.FingerprintSHA256(signer.PublicKey())
+		}
+	}
+}
+
 func orUndefined(s string) any {
 	if s == "" {
 		return undefined
@@ -377,7 +390,7 @@ func startSSH() (stop func()) {
 	if cfg.SSHPort == 0 {
 		return func() {}
 	}
-	hostKey := filepath.Join(filepath.Dir(cfg.DBPath), "ssh_host_ed25519")
+	hostKey := hostKeyPath()
 	srv, err := wish.NewServer(
 		wish.WithHostKeyPath(hostKey),
 		wish.WithPublicKeyAuth(sshAuth),
@@ -400,11 +413,7 @@ func startSSH() (stop func()) {
 	// Only with a proxy that is the sole way in: whatever reaches the port
 	// directly could otherwise claim any source address.
 	srv.EnableProxyProtocol = cfg.SSHProxyProtocol
-	if pem, err := os.ReadFile(hostKey); err == nil {
-		if signer, err := gossh.ParsePrivateKey(pem); err == nil {
-			sshHostFP = gossh.FingerprintSHA256(signer.PublicKey())
-		}
-	}
+	loadHostFP()
 	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.SSHPort))
 	if err != nil {
 		logError("SSH disabled:", err)

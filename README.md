@@ -738,7 +738,8 @@ bell setting and the room you had open are saved for your next session.
 
 The server pings idle sessions every 30 seconds, which keeps NAT and proxy
 mappings open, and disconnects a client that stops answering for about a
-minute. A server restart still ends every SSH session; to reconnect on your
+minute. A server restart ends every SSH session unless you run the
+[split setup](#keeping-ssh-sessions-through-restarts); to reconnect on your
 own after a drop and stop when you quit normally, run
 `until ssh sidechat.example.com; do sleep 3; done`. Until you run `/tz`, times
 show in your SSH client's `TZ` if it sends one (`SendEnv TZ` in your
@@ -764,6 +765,50 @@ including a Tailscale Service, policy grants and `--proxy-protocol=2`. Without
 Tailscale it works the same on any port, behind any reverse TCP proxy, or
 reached directly; see [Without Tailscale](docs/tailscale.md#without-tailscale).
 Set `SSH_PORT=0` to turn SSH off.
+
+#### Keeping SSH sessions through restarts
+
+By default one process serves the web page and the SSH screen, so restarting
+SideChat (to upgrade it, for example) ends every SSH session. To avoid that,
+run the same image twice with `SIDECHAT_ROLE`:
+
+- `backend` serves the web page, the API, bots and webhooks, and owns the
+  database schema. It doesn't listen for SSH.
+- `frontend` serves only the SSH screen. It reads the database from the same
+  volume, sends new messages, read receipts and new DMs through the backend,
+  and gets live updates from it.
+
+Restart the backend and SSH sessions stay connected: for the few seconds it's
+away, sending shows "SideChat is restarting" and keeps your draft, and then
+the screen catches up. Only restarting the frontend ends SSH sessions, so
+upgrade it only when a release changes the SSH screen.
+
+```yaml
+services:
+  sidechat:
+    image: ghcr.io/jasonfen/sidechat-oss:latest
+    environment:
+      SIDECHAT_ROLE: backend
+      SIDECHAT_INTERNAL_TOKEN: ${SIDECHAT_INTERNAL_TOKEN}   # openssl rand -hex 32
+      SSH_PUBLIC_PORT: "2222"
+    ports: ["3000:3000"]
+    volumes: ["./data:/var/sidechat"]
+  sidechat-ssh:
+    image: ghcr.io/jasonfen/sidechat-oss:${FRONTEND_TAG:-latest}
+    environment:
+      SIDECHAT_ROLE: frontend
+      SIDECHAT_INTERNAL_TOKEN: ${SIDECHAT_INTERNAL_TOKEN}
+      SIDECHAT_BACKEND_URL: http://sidechat:3000
+    ports: ["2222:2222"]
+    volumes: ["./data:/var/sidechat"]
+```
+
+Both containers need the same volume (and `SIDECHAT_DATA_KEY`, if you use
+[encryption at rest](#encryption-at-rest)), on the same host: SQLite can't be
+shared over a network filesystem. Pin the frontend's image tag separately so
+that pulling a new backend doesn't recreate it. The backend answers the
+frontend's `/internal/*` requests only with the token and only when they come
+straight to its port, not through a proxy that adds `X-Forwarded-For`.
 
 ### Prometheus metrics
 
@@ -908,6 +953,9 @@ environment. The server itself doesn't read `.env` files.
 | `SSH_PROXY_PROTOCOL` | off | `1` reads each SSH client's real address from a PROXY protocol header (for example `tailscale serve --proxy-protocol=2`). Only when that proxy is the sole way to reach the SSH port |
 | `DEFAULT_TZ` | `UTC` | Time zone the SSH screen uses for anyone who hasn't run `/tz` and whose SSH client doesn't send `TZ`, for example `America/New_York`. The web page always uses the browser's own time zone |
 | `SHUTDOWN_NOTICE_SECONDS` | `10` | On SIGTERM, posts "System going down for restart" in `#general` as `system`, keeps serving this many seconds, then exits. `0` exits at once. With Docker, set `stop_grace_period` above this (the default stop timeout is 10 s) |
+| `SIDECHAT_ROLE` | `all` | `backend` or `frontend` to [split the SSH screen into its own container](#keeping-ssh-sessions-through-restarts) |
+| `SIDECHAT_INTERNAL_TOKEN` | _(unset)_ | Shared secret (32+ characters) between a split backend and frontend |
+| `SIDECHAT_BACKEND_URL` | _(unset)_ | The frontend's address for the backend, for example `http://sidechat:3000` |
 | `SIDECHAT_DATA_KEY` | _(unset)_ | 32-byte key in base64 (`sidechat gen-key`) that turns on [encryption at rest](#encryption-at-rest) |
 | `SIDECHAT_DATA_KEY_FILE` | _(unset)_ | Read the key from this file instead, for example a Docker secret |
 | `SIDECHAT_DATA_DECRYPT` | _(unset)_ | `1`, with the key set: decrypt everything on start and run unencrypted |

@@ -342,13 +342,15 @@ func (m *tuiModel) markAllMentionsRead() {
      WHERE je.value = ? AND m.sender != ? AND m.room_id IN (`+placeholders(len(ids))+`)
        AND NOT EXISTS (SELECT 1 FROM message_receipts r WHERE r.message_id = m.id AND r.username = ? AND r.kind = 'read')
      ORDER BY m.id`, args...)
-	now := serverNow()
+	done := 0
 	for _, row := range rows {
-		m.readDone[row.Int("id")] = true
-		addReceipt("read", row.Int("id"), m.me, now, row.Int("room_id"), readEvent, nil)
+		if markReadAs(m.observerID, m.me, row.Int("id"), row.Int("room_id")) {
+			m.readDone[row.Int("id")] = true
+			done++
+		}
 	}
 	m.recountBell()
-	m.status = fmt.Sprintf("Marked %d mentions read", len(rows))
+	m.status = fmt.Sprintf("Marked %d mentions read", done)
 }
 
 // --- Pure logic (tui_test.go) ---
@@ -630,8 +632,9 @@ func (m *tuiModel) markShown() {
 	}
 	ids := messagesToMark(m.shown(), m.me, m.readDone)
 	for _, id := range ids {
-		m.readDone[id] = true
-		addReceipt("read", id, m.me, serverNow(), r.ID, readEvent, nil)
+		if markReadAs(m.observerID, m.me, id, r.ID) {
+			m.readDone[id] = true
+		}
 	}
 	if len(ids) > 0 {
 		m.recountBell()
@@ -739,6 +742,11 @@ func (m *tuiModel) onHub(events hubMsg) (mentioned bool) {
 		case "rooms":
 			m.refreshUser()
 			m.loadRooms("")
+		case "resync": // a split frontend reconnected to the backend: events may be missing
+			m.refreshUser()
+			m.loadRooms("")
+			m.openRoom(m.cur)
+			recount = true
 		case "deleted":
 			var d struct{ IDs []int64 }
 			json.Unmarshal([]byte(ev.data), &d)
@@ -1034,12 +1042,12 @@ func (m *tuiModel) dmTo(name string) bool {
 		m.status = "Your account can't post, so it can't start a DM."
 		return false
 	}
-	room, _, errMsg := resolveRoomRef(m.principal(), "@"+name, true)
-	if room == nil {
+	slug, errMsg := openDMAs(m.principal(), m.observerID, name)
+	if slug == "" {
 		m.status = errMsg
 		return false
 	}
-	m.loadRooms(room.Str("slug"))
+	m.loadRooms(slug)
 	return true
 }
 
@@ -1198,7 +1206,7 @@ func (m *tuiModel) postText(text string) {
 	if m.replyTo != nil {
 		body["reply_to_id"] = float64(m.replyTo.ID)
 	}
-	status, resp := postMessage(m.principal(), m.me, body)
+	status, resp := postAs(m.principal(), m.observerID, body)
 	if status != 201 {
 		m.status = resp.Str("error")
 		return

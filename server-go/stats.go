@@ -21,11 +21,9 @@ func handleAdminStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sseMu.Unlock()
-	sshMu.Lock()
-	for l := range sshLives {
-		term[l.username]++
+	for u, n := range sshSessionsByUser() {
+		term[u] = n
 	}
-	sshMu.Unlock()
 	names := []string{}
 	for u := range web {
 		names = append(names, u)

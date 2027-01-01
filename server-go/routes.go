@@ -26,6 +26,8 @@ func routes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /keys/{id}", requireObserver(handleKeysDelete))
 
 	mux.HandleFunc("GET /version", handleVersion)
+	mux.HandleFunc("GET /internal/events", handleInternalEvents) // 5.0.0 split roles (role.go)
+	mux.HandleFunc("POST /internal/call", handleInternalCall)
 	mux.HandleFunc("GET /install/version", handleInstallVersion)
 	mux.HandleFunc("GET /install/mcp-version", handleMcpVersion)
 	mux.HandleFunc("GET /health", handleHealth)
