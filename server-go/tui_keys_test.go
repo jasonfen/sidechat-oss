@@ -273,9 +273,12 @@ func TestFeedPicturePreview(t *testing.T) {
 	if !m.files.on || m.files.imgID != "f-shot" || len(m.View().Images) != 1 || m.View().Images[0].Key != "f-shot" {
 		t.Fatalf("Enter didn't open the picture (status %q)", m.status)
 	}
+	// Esc goes straight back to the chat, not to the /files list.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.files.on {
+		t.Fatal("Esc from a picture opened in the feed should close it")
+	}
 	// Scrolled far enough up, the preview leaves the screen.
-	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
-	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
 	m.scroll = 1000
 	for _, im := range m.View().Images {
 		if im.Y+thumbRows > 1 {

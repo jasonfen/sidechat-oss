@@ -1354,6 +1354,8 @@ func (m *tuiModel) View() tea.View {
 
 	help := "? help · ← rooms · ↑↓ select · ^R reply · ⇧Enter new line · ^D DM · /cmd · Esc quit"
 	switch {
+	case m.files.on && m.files.img != nil && m.files.direct:
+		help = "Esc back to the chat"
 	case m.files.on && m.files.img != nil:
 		help = "Esc back to the list"
 	case m.files.on && m.files.name != "":

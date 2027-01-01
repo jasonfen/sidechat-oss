@@ -37,6 +37,7 @@ type tuiFiles struct {
 	scroll int         // first preview line shown
 	img    image.Image // 5.1.0: a previewed picture, drawn by Bubble Tea
 	imgID  string      // its file id, so the terminal gets the picture once
+	direct bool        // opened from the feed: Esc goes straight back to it
 }
 
 // maxPreviewPixels caps a picture's decoded size (4 bytes a pixel): a 4K
@@ -104,6 +105,10 @@ func (m *tuiModel) filesKey(key string) {
 		last := max(len(f.lines)-bodyH, 0)
 		switch key {
 		case "esc", "left", "q":
+			if f.direct {
+				m.files = tuiFiles{}
+				return
+			}
 			f.name, f.lines, f.scroll, f.img, f.imgID = "", nil, 0, nil, ""
 		case "up":
 			f.scroll = max(f.scroll-1, 0)
@@ -289,6 +294,10 @@ func (m *tuiModel) openPicture(msg tuiMessage) {
 			m.openFiles()
 			if m.files.on {
 				m.previewPicture(row)
+				m.files.direct = true
+				if m.files.img == nil { // couldn't open it: stay in the chat
+					m.files = tuiFiles{}
+				}
 			}
 			return
 		}
