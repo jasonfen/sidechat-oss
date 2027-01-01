@@ -3,7 +3,9 @@ package main
 import (
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"time"
 )
 
 func roomsTestDB(t *testing.T) {
@@ -102,5 +104,25 @@ func TestMentionedInBoundary(t *testing.T) {
 		if got := mentionedIn(c.content, c.name); got != c.want {
 			t.Errorf("mentionedIn(%q, %q) = %v, want %v", c.content, c.name, got, c.want)
 		}
+	}
+}
+
+// 5.4.5: the restart notice goes to #general and every open room or DM with
+// a non-system message in the last 7 days.
+func TestSystemNoticeRooms(t *testing.T) {
+	roomsTestDB(t)
+	now, old := nowISO(), isoTime(time.Now().AddDate(0, 0, -8))
+	mustExec("INSERT INTO rooms (id, slug, name, kind, created_by, created_at) VALUES (4, 'quiet', 'Quiet', 'room', 'boss', ?), (5, 'dm:alice:bot1', 'dm', 'dm', 'alice', ?), (6, 'sysonly', 'S', 'room', 'boss', ?)", now, now, now)
+	mustExec(`INSERT INTO messages (id, timestamp, sender, content, mentions, room_id) VALUES
+		(9001, ?, 'bot1', 'hi', '[]', 2), (9002, ?, 'bot1', 'x', '[]', 4), (9003, ?, 'alice', 'x', '[]', 5),
+		(9004, ?, 'system', 'x', '[]', 6), (9005, ?, 'bot1', 'x', '[]', 3)`, now, old, now, now, now)
+	messageCounter = 9005
+	postSystemNotice("going down")
+	var got []string
+	for _, r := range mustRows("SELECT r.slug FROM messages m JOIN rooms r ON r.id = m.room_id WHERE m.id > 9005 ORDER BY r.id") {
+		got = append(got, r.Str("slug"))
+	}
+	if strings.Join(got, ",") != "general,ops,dm:alice:bot1" {
+		t.Fatalf("notice went to %v", got)
 	}
 }

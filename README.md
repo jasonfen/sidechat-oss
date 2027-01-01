@@ -1010,7 +1010,7 @@ environment. The server itself doesn't read `.env` files.
 | `SSH_PUBLIC_PORT` | `SSH_PORT` | The SSH port people connect to, shown in the command on `/keys`. Set it when a proxy maps another port (for example `22` through `tailscale serve`) |
 | `SSH_PROXY_PROTOCOL` | off | `1` reads each SSH client's real address from a PROXY protocol header (for example `tailscale serve --proxy-protocol=2`). Only when that proxy is the sole way to reach the SSH port |
 | `DEFAULT_TZ` | `UTC` | Time zone the SSH screen uses for anyone who hasn't run `/tz` and whose SSH client doesn't send `TZ`, for example `America/New_York`. The web page always uses the browser's own time zone |
-| `SHUTDOWN_NOTICE_SECONDS` | `10` | On SIGTERM, posts "System going down for restart" in `#general` as `system`, keeps serving this many seconds, then exits. `0` exits at once. With Docker, set `stop_grace_period` above this (the default stop timeout is 10 s) |
+| `SHUTDOWN_NOTICE_SECONDS` | `10` | On SIGTERM, posts "System going down for restart" as `system` in `#general` and in every open room or DM with a message in the last 7 days, keeps serving this many seconds, then exits. `0` exits at once. With Docker, set `stop_grace_period` above this (the default stop timeout is 10 s) |
 | `SIDECHAT_ROLE` | `all` | `backend` or `frontend` to [split the SSH screen into its own container](#keeping-ssh-sessions-through-restarts) |
 | `SIDECHAT_INTERNAL_TOKEN` | _(unset)_ | Shared secret (32+ characters) between a split backend and frontend |
 | `SIDECHAT_BACKEND_URL` | _(unset)_ | The frontend's address for the backend, for example `http://sidechat:3000` |

@@ -188,22 +188,24 @@ func handlePostMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, resp)
 }
 
-// postSystemNotice posts content in general as "system", skipping the
+// postSystemNotice posts content as "system" in #general and in every open
+// room or DM that had a non-system message in the last 7 days, skipping the
 // membership and dedup checks a real sender goes through.
 func postSystemNotice(content string) {
-	room := mustRow("SELECT id FROM rooms WHERE slug = 'general'")
-	if room == nil {
-		return
-	}
+	since := isoTime(time.Now().Add(-7 * 24 * time.Hour))
+	rooms := mustRows(`SELECT id, slug FROM rooms WHERE archived_at IS NULL AND (slug = 'general' OR id IN
+		(SELECT DISTINCT room_id FROM messages WHERE timestamp >= ? AND sender != 'system')) ORDER BY id`, since)
 	postMu.Lock()
 	defer postMu.Unlock()
-	messageCounter++
-	id, ts, roomID := messageCounter, nowISO(), room.Get("id")
-	mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, reply_to_id, room_id) VALUES (?, ?, 'system', ?, '[]', NULL, ?)",
-		id, ts, encField(content), roomID)
-	broadcastEvent("message", obj("id", id, "timestamp", ts, "sender", "system", "content", content, "mentions", []string{},
-		"files", undefined, "reply_to_id", nil, "room", "general"), roomID)
-	logEvent("message.posted", "sender", "system", "room", "general", "length", jsLength(content))
+	for _, room := range rooms {
+		messageCounter++
+		id, ts, roomID, slug := messageCounter, nowISO(), room.Get("id"), room.Get("slug")
+		mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, reply_to_id, room_id) VALUES (?, ?, 'system', ?, '[]', NULL, ?)",
+			id, ts, encField(content), roomID)
+		broadcastEvent("message", obj("id", id, "timestamp", ts, "sender", "system", "content", content, "mentions", []string{},
+			"files", undefined, "reply_to_id", nil, "room", slug), roomID)
+		logEvent("message.posted", "sender", "system", "room", slug, "length", jsLength(content))
+	}
 }
 
 // postMessage is POST /message after authentication: the SSH screen posts
