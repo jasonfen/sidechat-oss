@@ -759,6 +759,9 @@ storage limits apply. Each file is its own message, captioned with its name.
 DMs you can post in. Nothing can be downloaded over SSH: files are read in
 `/files` or on the web page. Both the SFTP-based `scp` of OpenSSH 9.0 and later
 and the older protocol (`scp -O`) work.
+The file list ends with a ready-to-run `scp` line for the room you're in, and
+`/scp` shows it with these rules, using the server's `PUBLIC_URL` host and
+`SSH_PUBLIC_PORT`.
 
 | Command | Does |
 |---|---|
@@ -767,6 +770,7 @@ and the older protocol (`scp -O`) work.
 | `/msg @user [text]` | Open a DM, sending `text` if given |
 | `/who` | Who is in this room |
 | `/files` | Browse this room's files and preview text, Markdown and pictures |
+| `/scp` | How to send a file into this room or a DM with `scp`, with an example |
 | `/read` | Mark all your mentions read (same as Ctrl-X) |
 | `/tz [Area/City]` | Show or set your time zone |
 | `/bell [on\|off]` | Bell when you're mentioned (on by default) |

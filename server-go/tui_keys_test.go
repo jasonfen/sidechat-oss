@@ -336,3 +336,32 @@ func TestSidebarFiles(t *testing.T) {
 		t.Fatalf("narrow room list should list Files")
 	}
 }
+
+// 5.4.3: the file list ends with an scp line for this room; /scp explains it.
+func TestScpHelp(t *testing.T) {
+	m := tuiForKeys(t)
+	m.w, m.h = 160, 30
+	oldURL, oldHost, oldPort := cfg.PublicURL, cfg.CanonicalHost, cfg.SSHPublicPort
+	t.Cleanup(func() { cfg.PublicURL, cfg.CanonicalHost, cfg.SSHPublicPort = oldURL, oldHost, oldPort })
+	cfg.PublicURL, cfg.CanonicalHost, cfg.SSHPublicPort = "https://chat.example.net", "", 22
+	slug := m.curRoom().Slug
+	m.openFiles()
+	if v := ansi.Strip(m.View().Content); !strings.Contains(v, "scp notes.md chat.example.net:"+slug) || !strings.Contains(v, "/scp for more") {
+		t.Fatalf("file list should end with an scp example for %s:\n%s", slug, v)
+	}
+	m.files = tuiFiles{}
+	cfg.SSHPublicPort = 2222
+	m.input.SetValue("/scp")
+	m.send()
+	v := ansi.Strip(m.View().Content)
+	if m.info == nil || !strings.Contains(v, "scp -P 2222 notes.md chat.example.net:"+slug) || !strings.Contains(v, "@name for a DM") {
+		t.Fatalf("/scp should show the example with the port:\n%s", v)
+	}
+	if got := scpTarget(&tuiRoom{Slug: "dm:alice:bob", Label: "@bob"}); got != "@bob" {
+		t.Errorf("a DM's scp target should be @name, got %q", got)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	if m.info != nil || m.input.Value() != "" {
+		t.Errorf("any key should close /scp without typing (info=%v input=%q)", m.info != nil, m.input.Value())
+	}
+}

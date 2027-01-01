@@ -124,8 +124,9 @@ type tuiModel struct {
 		base, was string
 	}
 	status      string
-	confirmQuit bool // Esc asked "quit?"; Esc or y again quits
-	showHelp    bool // the ? overlay
+	confirmQuit bool     // Esc asked "quit?"; Esc or y again quits
+	showHelp    bool     // the ? overlay
+	info        []string // a page of text such as /scp's, closed by any key
 	loc         *time.Location
 	bellOn      bool
 	lastRoom    string // the room to open first: the one left open last time, else general
@@ -812,8 +813,8 @@ func (m *tuiModel) layoutLines(width int) []string {
 // onKey handles the screen's own keys; anything else goes to the input.
 func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 	key := k.String()
-	if m.showHelp {
-		m.showHelp = false
+	if m.showHelp || m.info != nil {
+		m.showHelp, m.info = false, nil
 		return nil, true
 	}
 	if (key == "?" && m.input.Value() == "" && !m.dmMode) || key == "f1" {
@@ -1087,6 +1088,7 @@ var tuiCommands = []struct{ name, args, help string }{
 	{"/msg", "@user [text]", "open a DM, sending text if given"},
 	{"/who", "", "who is in this room"},
 	{"/files", "", "browse this room's files; Enter previews text, Markdown and pictures"},
+	{"/scp", "", "how to send a file into this room or a DM with scp"},
 	{"/read", "", "mark all your mentions read (also ^X)"},
 	{"/tz", "[Area/City]", "show or set your time zone"},
 	{"/bell", "[on|off]", "bell when you're mentioned"},
@@ -1127,6 +1129,8 @@ func (m *tuiModel) command(line string) tea.Cmd {
 		m.status = "In this room: " + cleanText(strings.Join(m.members, ", "))
 	case "/files":
 		m.openFiles()
+	case "/scp":
+		m.info = m.scpLines()
 	case "/read":
 		m.markAllMentionsRead()
 	case "/tz":
@@ -1307,9 +1311,13 @@ func (m *tuiModel) View() tea.View {
 			body = append(body, "")
 		}
 	}
-	if m.showHelp {
+	if m.showHelp || m.info != nil {
+		page := m.info
+		if m.showHelp {
+			page = helpLines()
+		}
 		body = nil
-		for _, l := range helpLines() { // wrap, so narrow terminals see it all
+		for _, l := range page { // wrap, so narrow terminals see it all
 			body = append(body, strings.Split(ansi.Wrap(l, rw-1, ""), "\n")...)
 		}
 		if len(body) > bodyH {
@@ -1400,7 +1408,7 @@ func (m *tuiModel) View() tea.View {
 	}
 	out = append(out, pad(foot, m.w))
 	v.SetContent(strings.Join(out, "\n"))
-	if !m.files.on && !m.showHelp && !(m.roomFocus && leftW == 0) {
+	if !m.files.on && !m.showHelp && m.info == nil && !(m.roomFocus && leftW == 0) {
 		x := 3 // the mention bar and the hanging indent
 		if leftW > 0 {
 			x += leftW + 3

@@ -8,6 +8,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"net/url"
 	"os"
 	"path"
 	"strings"
@@ -216,11 +217,13 @@ func (m *tuiModel) filesBody(rw, bodyH int) []string {
 	}
 	r := m.curRoom()
 	out := []string{stTitle.Render("Files in " + cleanText(r.Label))}
+	hint := []string{"", stDim.Render("Send a file here from your computer: " + scpExample(r) + "  (/scp for more)")}
 	if len(f.list) == 0 {
-		return append(out, stDim.Render("No files in this room yet."))
+		return append(append(out, stDim.Render("No files in this room yet.")), hint...)
 	}
-	top := max(f.sel-(bodyH-2), 0)
-	for i := top; i < len(f.list) && len(out) < bodyH; i++ {
+	rows := max(bodyH-1-len(hint), 1)
+	top := max(f.sel-(rows-1), 0)
+	for i := top; i < len(f.list) && len(out) < rows+1; i++ {
 		x := f.list[i]
 		meta := fmt.Sprintf("%8s  %s  %s", fmtSize(x.Size), cleanText(x.Uploader), x.When)
 		l := pad(cleanText(x.Name), max(rw-ansi.StringWidth(meta)-3, 10)) + "  " + stDim.Render(meta)
@@ -229,7 +232,60 @@ func (m *tuiModel) filesBody(rw, bodyH int) []string {
 		}
 		out = append(out, l)
 	}
-	return out
+	return append(out, hint...)
+}
+
+// scpTarget is what comes after "host:" to send into room r: its name, or
+// @name for a DM.
+func scpTarget(r *tuiRoom) string {
+	if r == nil {
+		return "general"
+	}
+	if strings.HasPrefix(r.Label, "@") {
+		return r.Label
+	}
+	return r.Slug
+}
+
+// scpExample is a ready-to-run scp line for room r, with the host and port
+// people connect to.
+func scpExample(r *tuiRoom) string {
+	host := cfg.CanonicalHost
+	if u, err := url.Parse(cfg.PublicURL); host == "" && err == nil {
+		host = u.Hostname()
+	}
+	if host == "" {
+		host = "<sidechat-host>"
+	}
+	port := ""
+	if p := cfg.SSHPublicPort; p != 0 && p != 22 {
+		port = fmt.Sprintf("-P %d ", p)
+	}
+	return "scp " + port + "notes.md " + host + ":" + scpTarget(r)
+}
+
+// scpLines is the /scp page.
+func (m *tuiModel) scpLines() []string {
+	r := m.curRoom()
+	return []string{
+		stTitle.Render("Sending files with scp"),
+		"  From your own computer, using the SSH key you sign in here with:",
+		"",
+		"    " + scpExample(r),
+		"",
+		"  The file is posted as a message from you in " + cleanText(scpLabel(r)) + ".",
+		"  After the colon put a room's name (general) or @name for a DM; a DM is opened if needed.",
+		"  sftp works too: each room you can post in is a folder. Nothing can be downloaded this way.",
+		"",
+		stDim.Render("Any key closes this."),
+	}
+}
+
+func scpLabel(r *tuiRoom) string {
+	if r == nil {
+		return "#general"
+	}
+	return r.Label
 }
 
 // --- Picture previews in the feed (5.2.0) ---
