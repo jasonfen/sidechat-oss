@@ -318,8 +318,8 @@ func TestSidebarFiles(t *testing.T) {
 	for m.roomSel != len(m.rooms) {
 		m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	}
-	if !strings.Contains(ansi.Strip(m.View().Content), "Files") {
-		t.Fatalf("sidebar should list Files")
+	if !strings.Contains(ansi.Strip(m.View().Content), "\nFILES ") {
+		t.Fatalf("sidebar should list FILES as a heading like ROOMS")
 	}
 	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !m.files.on || m.roomFocus {

@@ -1295,9 +1295,9 @@ func (m *tuiModel) View() tea.View {
 			}
 			body = append(body, l)
 		}
-		files := "  Files"
+		files := stTitle.Render("Files")
 		if m.roomSel == len(m.rooms) {
-			files = stSelected.Render(files)
+			files = stSelected.Render("Files")
 		}
 		body = append(body, "", files)
 		if len(body) > bodyH {
@@ -1344,14 +1344,14 @@ func (m *tuiModel) View() tea.View {
 			}
 			left = append(left, mark+row)
 		}
-		mark, row := "  ", pad("Files", leftW-2)
-		if m.files.on {
-			mark = stTitle.Render("▸ ")
+		files := stDim.Render("FILES") // a heading like ROOMS, but it opens /files
+		switch {
+		case m.roomFocus && m.roomSel == len(m.rooms):
+			files = stSelected.Render(pad("FILES", leftW))
+		case m.files.on:
+			files = stTitle.Render("FILES")
 		}
-		if m.roomFocus && m.roomSel == len(m.rooms) {
-			row = stSelected.Render(row)
-		}
-		left = append(left, "", mark+row)
+		left = append(left, "", files)
 	}
 	for i, l := range body {
 		if leftW > 0 {

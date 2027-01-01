@@ -711,7 +711,7 @@ Press `?` (or `/help`) for every key and command.
 
 | Key | Does |
 |---|---|
-| ← (compose box empty) | Move to the room list: ↑↓ pick a room or **Files** (the last entry), Enter opens, → or Esc goes back |
+| ← (compose box empty) | Move to the room list: ↑↓ pick a room or **FILES** (the heading below the rooms), Enter opens, → or Esc goes back |
 | Ctrl-N / Ctrl-P | Next / previous room |
 | ↑ ↓ | Select a message (its receipts show in the footer) |
 | Ctrl-R, or r when nothing is typed | Reply to the selected message |
@@ -730,7 +730,7 @@ and most phone apps. The compose box grows to six lines.
 Pictures (PNG, JPEG, GIF) also show as a small preview under their message in
 the feed, 8 rows tall; select the message and press Enter to see it full size.
 
-`/files`, or **Files** at the bottom of the sidebar, lists the room's
+`/files`, or **FILES** below the rooms in the sidebar, lists the room's
 attachments, newest first (↑↓ pick, Enter opens, Esc goes back to the list,
 then closes it):
 
