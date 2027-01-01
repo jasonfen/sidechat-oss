@@ -953,6 +953,13 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 			m.replyTo = &x
 		}
 		return nil, true
+	case "r": // plain r replies while a message is selected and nothing is typed
+		if m.sel >= 0 && m.sel < len(m.msgs) && !m.dmMode && m.input.Value() == "" {
+			x := m.msgs[m.sel]
+			m.replyTo, m.sel = &x, -1 // back to typing: the next r is a letter
+			return nil, true
+		}
+		return nil, false
 	case "ctrl+d", "ctrl+o":
 		if !m.dmMode {
 			m.dmMode, m.saved = true, m.input.Value()
@@ -1162,7 +1169,7 @@ func helpLines() []string {
 		{"← then ↑ ↓", "pick a room (from an empty compose box); Enter opens"},
 		{"^N / ^P", "next / previous room"},
 		{"↑ ↓", "select a message (shows its receipts)"},
-		{"^R", "reply to the selected message"},
+		{"^R (or r)", "reply to the selected message (r when nothing is typed)"},
 		{"Enter", "on a selected message with a picture: open it full size"},
 		{"PgUp / PgDn", "scroll"},
 		{"Tab", "complete an @name"},

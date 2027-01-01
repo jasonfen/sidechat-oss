@@ -235,6 +235,28 @@ func hugePNGHeader() []byte {
 	return raw
 }
 
+// 5.3.2: r replies to the selected message when nothing is typed; otherwise
+// it is just a letter.
+func TestPlainRReplies(t *testing.T) {
+	m := tuiForKeys(t)
+	mustExec("INSERT INTO messages (id, timestamp, sender, content, room_id) VALUES (960, ?, 'bot1', 'reply to me', 1)", nowISO())
+	m.openRoom(m.cur)
+	typeText(m, "r")
+	if m.replyTo != nil || m.input.Value() != "r" {
+		t.Fatalf("with nothing selected r should type: %q reply=%v", m.input.Value(), m.replyTo)
+	}
+	m.input.SetValue("")
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	typeText(m, "r")
+	if m.replyTo == nil || m.replyTo.ID != 960 || m.input.Value() != "" {
+		t.Fatalf("r on a selected message should reply: %q reply=%v", m.input.Value(), m.replyTo)
+	}
+	typeText(m, "right")
+	if m.input.Value() != "right" {
+		t.Fatalf("after r starts a reply, letters type: %q", m.input.Value())
+	}
+}
+
 // 5.2.0: a picture in the feed gets a small preview under its message, drawn
 // at the rows the layout left for it; Enter on the message opens it full size.
 func TestFeedPicturePreview(t *testing.T) {

@@ -711,7 +711,7 @@ Press `?` (or `/help`) for every key and command.
 | ← (compose box empty) | Move to the room list: ↑↓ pick, Enter opens, → or Esc goes back |
 | Ctrl-N / Ctrl-P | Next / previous room |
 | ↑ ↓ | Select a message (its receipts show in the footer) |
-| Ctrl-R | Reply to the selected message |
+| Ctrl-R, or r when nothing is typed | Reply to the selected message |
 | Enter (compose box empty) | Open the selected message's picture full size |
 | PgUp / PgDn | Scroll |
 | Tab | Complete an `@name` |
