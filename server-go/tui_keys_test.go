@@ -308,3 +308,31 @@ func TestFeedPicturePreview(t *testing.T) {
 		}
 	}
 }
+
+// 5.4.0: Files sits under the rooms in the sidebar; picking it opens /files.
+func TestSidebarFiles(t *testing.T) {
+	m := tuiForKeys(t)
+	m.w, m.h = 120, 30
+	m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	for m.roomSel != len(m.rooms) {
+		m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	if !strings.Contains(ansi.Strip(m.View().Content), "Files") {
+		t.Fatalf("sidebar should list Files")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !m.files.on || m.roomFocus {
+		t.Fatalf("Enter on Files should open the file list (on=%v focus=%v)", m.files.on, m.roomFocus)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.files.on {
+		t.Fatalf("Esc should close the file list")
+	}
+	m.w = 60 // narrow: the room list is drawn in the body
+	m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	m.roomSel = len(m.rooms)
+	if !strings.Contains(ansi.Strip(m.View().Content), "Files") {
+		t.Fatalf("narrow room list should list Files")
+	}
+}

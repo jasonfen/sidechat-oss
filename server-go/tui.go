@@ -835,18 +835,20 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, true
 	}
 	if m.roomFocus {
-		n := len(m.rooms)
+		n := len(m.rooms) + 1 // the rooms, then Files
 		switch key {
 		case "up":
 			m.roomSel = (m.roomSel + n - 1) % max(n, 1)
 		case "down":
 			m.roomSel = (m.roomSel + 1) % max(n, 1)
 		case "enter", "right":
-			if key == "enter" && m.roomSel < n {
+			m.roomFocus = false
+			if key == "enter" && m.roomSel == len(m.rooms) {
+				m.openFiles()
+			} else if key == "enter" && m.roomSel < len(m.rooms) {
 				m.openRoom(m.roomSel)
 				m.markShown()
 			}
-			m.roomFocus = false
 		case "esc", "left":
 			m.roomFocus = false
 		default: // typing goes back to the compose box
@@ -1166,7 +1168,7 @@ func (m *tuiModel) command(line string) tea.Cmd {
 // helpLines is the ? overlay.
 func helpLines() []string {
 	keys := [][2]string{
-		{"← then ↑ ↓", "pick a room (from an empty compose box); Enter opens"},
+		{"← then ↑ ↓", "pick a room or Files (from an empty compose box); Enter opens"},
 		{"^N / ^P", "next / previous room"},
 		{"↑ ↓", "select a message (shows its receipts)"},
 		{"^R (or r)", "reply to the selected message (r when nothing is typed)"},
@@ -1293,6 +1295,11 @@ func (m *tuiModel) View() tea.View {
 			}
 			body = append(body, l)
 		}
+		files := "  Files"
+		if m.roomSel == len(m.rooms) {
+			files = stSelected.Render(files)
+		}
+		body = append(body, "", files)
 		if len(body) > bodyH {
 			body = body[:bodyH]
 		}
@@ -1337,6 +1344,14 @@ func (m *tuiModel) View() tea.View {
 			}
 			left = append(left, mark+row)
 		}
+		mark, row := "  ", pad("Files", leftW-2)
+		if m.files.on {
+			mark = stTitle.Render("▸ ")
+		}
+		if m.roomFocus && m.roomSel == len(m.rooms) {
+			row = stSelected.Render(row)
+		}
+		left = append(left, "", mark+row)
 	}
 	for i, l := range body {
 		if leftW > 0 {
@@ -1370,7 +1385,7 @@ func (m *tuiModel) View() tea.View {
 	case m.files.on:
 		help = "↑↓ pick · Enter preview · Esc close"
 	case m.roomFocus:
-		help = "↑↓ pick a room · Enter open · → or Esc back to typing"
+		help = "↑↓ pick a room or Files · Enter open · → or Esc back to typing"
 	case m.dmMode:
 		help = "type a username · Enter open DM · Esc cancel"
 	case m.scroll > 0:
