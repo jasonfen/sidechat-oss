@@ -423,7 +423,7 @@ func receiptDetail(msg tuiMessage, me string) string {
 	if !any {
 		out += stDim.Render(" · no receipts yet")
 	}
-	return out + stDim.Render(" · ^R reply · Esc deselect")
+	return out + stDim.Render(" · r reply · Esc deselect")
 }
 
 // cleanText drops control characters (C0, DEL, C1) and bidi overrides, so a
