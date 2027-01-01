@@ -64,7 +64,7 @@ const maxBodyBytes = 1 << 20
 
 func bodyLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Body != nil && r.URL.Path != "/files/upload" {
+		if r.Body != nil && r.URL.Path != "/files/upload" && r.URL.Path != "/internal/upload" {
 			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		}
 		next.ServeHTTP(w, r)

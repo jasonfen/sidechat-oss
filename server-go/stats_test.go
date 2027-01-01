@@ -58,3 +58,37 @@ func TestAdminStats(t *testing.T) {
 		t.Errorf("online %+v", got.Online)
 	}
 }
+
+// 5.2.0: the Servers table: one process in role all; in role backend, the
+// split frontend's report too, marked stale once it stops reporting.
+func TestAdminStatsServers(t *testing.T) {
+	roomsTestDB(t)
+	servers := func() []map[string]any {
+		rec := httptest.NewRecorder()
+		handleAdminStats(rec, httptest.NewRequest("GET", "/admin/stats", nil))
+		var got struct{ Servers []map[string]any }
+		json.Unmarshal(rec.Body.Bytes(), &got)
+		return got.Servers
+	}
+	if s := servers(); len(s) != 1 || s[0]["role"] != "all" || s[0]["memBytes"] == nil {
+		t.Fatalf("role all: %v", s)
+	}
+	cfg.Role = roleBackend
+	t.Cleanup(func() { cfg.Role = roleAll })
+	if s := servers(); len(s) != 2 || s[1]["reporting"] != false {
+		t.Fatalf("a frontend that never reported: %v", s)
+	}
+	report := func(at int64) {
+		mustExec("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", frontendLiveKey,
+			jsonString(obj("at", at, "users", obj("alice", 2), "relay", true, "process", obj("role", "frontend", "version", "9.9.9", "uptime", 60, "memBytes", 1e6))))
+	}
+	report(time.Now().Unix())
+	s := servers()
+	if len(s) != 2 || s[1]["reporting"] != true || s[1]["ssh"] != 2.0 || s[1]["version"] != "9.9.9" || s[1]["relay"] != true {
+		t.Fatalf("fresh report: %v", s[1])
+	}
+	report(time.Now().Unix() - 120)
+	if s := servers(); s[1]["reporting"] != false || s[1]["seen"].(float64) < 120 {
+		t.Fatalf("stale report: %v", s[1])
+	}
+}

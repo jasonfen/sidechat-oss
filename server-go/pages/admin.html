@@ -64,6 +64,7 @@
   #og-mascot { position: fixed; bottom: 8px; right: 10px; font-size: 18px; opacity: 0.15; cursor: pointer; user-select: none; transition: opacity 0.3s; }
   #og-mascot:hover { opacity: 0.85; }
   .dim { color: #484f58; }
+  .err { color: #f85149; }
   .empty { color: #484f58; padding: 16px 12px; font-style: italic; }
   .install-cmd { background: #010409; border: 1px solid #21262d; border-radius: 6px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .install-cmd code { color: #79c0ff; font-size: 13px; word-break: break-all; flex: 1; }
@@ -168,6 +169,8 @@
   </div>
   <div class="tab-panel" id="tab-stats" role="tabpanel" hidden>
     <div class="tiles" id="stats-tiles"><div class="empty">Loading...</div></div>
+    <h4 style="margin-top:24px">Servers</h4>
+    <div id="stats-servers"></div>
     <h4 style="margin-top:24px">Messages per day, last 30 days <span class="dim" id="stats-30"></span></h4>
     <div class="chart" id="stats-chart" role="img"></div>
     <div class="chart-x" id="stats-x"></div>
@@ -600,6 +603,16 @@
     $('stats-rooms').innerHTML = table(['Room', 'Messages'], s.rooms.map(function(x) {
       return [x.kind === 'dm' ? esc(x.members || '') + ' <span class="dim">DM</span>' : '#' + esc(x.slug), num(x.n)];
     }), 'No messages');
+    var ROLE = { all: 'Web and SSH', backend: 'Backend (web, bots, database)', frontend: 'SSH frontend' };
+    $('stats-servers').innerHTML = table(['Role', 'Version', 'Up', 'Memory', 'Web', 'SSH', 'Status'], (s.servers || []).map(function(x) {
+      var status = x.role !== 'frontend' ? 'serving' :
+        !x.reporting ? '<span class="err">not reporting' + (x.seen != null ? ' (last ' + dur(x.seen) + ' ago)' : '') + '</span>' :
+        x.relay ? 'following the backend' : '<span class="err">reconnecting to the backend</span>';
+      return [esc(ROLE[x.role] || x.role),
+        x.version ? esc(x.version) + ' <span class="dim">' + esc(x.sha || '') + '</span>' : '',
+        x.uptime != null ? dur(x.uptime) : '', x.memBytes ? fmtBytes(x.memBytes) : '',
+        x.web != null ? num(x.web) : '', x.ssh != null ? num(x.ssh) : '', status];
+    }), '');
     $('stats-online').innerHTML = table(['Name', 'Web', 'SSH'], s.online.map(function(x) { return [esc(x.name), x.web || '', x.ssh || '']; }), 'No one connected');
     $('stats-up').textContent = '(' + dur(s.uptime) + ' ago)';
     var c = s.sinceStart;

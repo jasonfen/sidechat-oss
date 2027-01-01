@@ -260,7 +260,8 @@ func postMessage(principal Principal, sender string, body any) (int, Row) {
 		return fail(403, "Read-only access to "+slug)
 	}
 
-	dedupKey := fmt.Sprintf("%s:%v:%s", sender, roomID, content)
+	// The same text with a new attachment (a file sent twice) isn't a repeat.
+	dedupKey := fmt.Sprintf("%s:%v:%s:%v", sender, roomID, content, jsGet(body, "file_ids"))
 	now := time.Now()
 	if last, ok := recentMessages[dedupKey]; ok && now.Sub(last) < DEDUP_WINDOW {
 		return 429, obj("error", "Duplicate message", "deduplicated", true)

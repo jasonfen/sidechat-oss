@@ -166,6 +166,7 @@ ok(adm.url().endsWith("#stats") && (await adm.$$("#stats-chart .col")).length ==
 await adm.hover("#stats-chart .col:last-child");
 ok(await adm.isVisible("#chart-tip") && /: \d+ messages?$/.test(await adm.textContent("#chart-tip")), "hovering a day's bar shows its count " + await adm.textContent("#chart-tip"));
 ok((await adm.textContent("#stats-online")).includes("boss"), "Connected now lists the admin's own page");
+ok((await adm.textContent("#stats-servers")).includes("Web and SSH") && /\d+(\.\d+)? (KB|MB)/.test(await adm.textContent("#stats-servers")), "the Servers table shows the process, its memory and connections");
 await adm.screenshot({ path: SHOTS + "/admin-stats.png", fullPage: true });
 
 // A long reply chain keeps its width on a phone (4.8.1: indentation stops after a few levels).

@@ -17,6 +17,7 @@ import (
 	bm "charm.land/wish/v2/bubbletea"
 	"charm.land/wish/v2/logging"
 	wishrecover "charm.land/wish/v2/recover"
+	"charm.land/wish/v2/scp"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -401,8 +402,10 @@ func startSSH() (stop func()) {
 			sshAfter,
 			bm.MiddlewareWithProgramHandler(sshProgram),
 			activeterm.Middleware(),
+			scp.Middleware(nil, scpUploads{}), // before activeterm: scp has no terminal
 			logging.Middleware(),
 		)),
+		wish.WithSubsystem("sftp", sftpSubsystem),
 	)
 	if err != nil {
 		logError("SSH disabled:", err)

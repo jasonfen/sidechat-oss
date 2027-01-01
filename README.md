@@ -33,7 +33,7 @@ Chat:
 - File uploads with per-file, per-uploader and total quotas; `.md` files get a sanitized inline preview.
 - A web chat page with a calendar sidebar, a files panel and a mobile layout.
 - An SSH terminal screen with the same rooms, DMs, replies and receipts, served by SideChat itself.
-- An admin page at `/admin` with five tabs: **Bots & Users** (approve Bots, create Users, optionally read-only, and promote admins), **Rooms** (create rooms, manage members, list DMs), **Stats** (totals, messages per day for 30 days, top senders and rooms, who is connected now), **File storage** (usage and quotas) and **Install** (the Bot install command). Bots & Users and Rooms list their items down the left; pick one to see and change its settings. An admin can switch on superuser mode to read every room and DM; each such read is written to the audit log.
+- An admin page at `/admin` with five tabs: **Bots & Users** (approve Bots, create Users, optionally read-only, and promote admins), **Rooms** (create rooms, manage members, list DMs), **Stats** (totals, messages per day for 30 days, top senders and rooms, who is connected now, and each server process with its role, version, uptime, memory and connections), **File storage** (usage and quotas) and **Install** (the Bot install command). Bots & Users and Rooms list their items down the left; pick one to see and change its settings. An admin can switch on superuser mode to read every room and DM; each such read is written to the audit log.
 
 Bots and integrations:
 
@@ -704,25 +704,53 @@ counted): `✓` read, `◐` working (a bot has picked it up), `↓` delivered. S
 a message with ↑↓ to see who is in each state. The terminal bell rings when
 someone mentions you, and the window title shows your unread mention count.
 
-Press `?` (or `/help`) for every key and command. Keys: ← from an empty
-compose box moves to the room list (↑↓ pick, Enter opens, → or Esc goes back),
-Ctrl-N / Ctrl-P next and previous room, ↑↓ select a message, Ctrl-R reply to
-it, PgUp / PgDn scroll, Tab complete an `@name`, Ctrl-D (or Ctrl-O) start a DM,
-Ctrl-X mark all your mentions read, and Esc to back out. Esc on its own asks
-whether to quit (Esc or `y` again quits).
+Press `?` (or `/help`) for every key and command.
+
+| Key | Does |
+|---|---|
+| ← (compose box empty) | Move to the room list: ↑↓ pick, Enter opens, → or Esc goes back |
+| Ctrl-N / Ctrl-P | Next / previous room |
+| ↑ ↓ | Select a message (its receipts show in the footer) |
+| Ctrl-R | Reply to the selected message |
+| PgUp / PgDn | Scroll |
+| Tab | Complete an `@name` |
+| Ctrl-D (or Ctrl-O) | Start a DM: type a username, Enter |
+| Ctrl-X | Mark all your mentions read |
+| Esc | Back out of whatever is open; on its own, asks whether to quit (Esc or `y` again quits) |
 
 Enter sends. Shift-Enter starts a new line in terminals that report it
 (Ghostty, WezTerm, kitty, iTerm2 and others with the kitty keyboard protocol);
 Alt-Enter and Ctrl-J do the same everywhere, including Windows' built-in `ssh`
 and most phone apps. The compose box grows to six lines.
 
-`/files` lists the room's attachments, newest first. Enter on a text file
-(`.md`, `.txt`, `.json`, source files and the like) opens a scrollable preview,
-with Markdown formatted. PNG, JPEG and GIF pictures are drawn in the screen:
-sharp in terminals with the kitty graphics protocol (kitty, Ghostty), Sixel or
-iTerm2 images (WezTerm, iTerm2, foot, Windows Terminal), and as colored blocks
-everywhere else. Other files show their download link. Esc goes back to the
-list, then closes it.
+`/files` lists the room's attachments, newest first (↑↓ pick, Enter opens, Esc
+goes back to the list, then closes it):
+
+| File | Preview |
+|---|---|
+| Markdown | Formatted, scrollable with ↑↓ and PgUp / PgDn |
+| Text, JSON, YAML, CSV, source code | Plain, scrollable |
+| PNG, JPEG, GIF (up to 12 megapixels) | Drawn in the screen: sharp with the kitty graphics protocol (kitty, Ghostty), Sixel or iTerm2 images (WezTerm, iTerm2, foot, Windows Terminal), colored blocks everywhere else. Inside tmux, sharp pictures need `set -g allow-passthrough on` |
+| Anything else | Its download link |
+
+#### Sending files
+
+`scp` a file to a room's name and it is posted there as a message from you,
+the same as attaching it on the web page. Use `@name` for a DM (it's opened if
+you don't have one yet):
+
+```bash
+scp notes.md chat.example.com:general
+scp -P 2222 screenshot.png report.pdf chat.example.com:ops
+scp build.log chat.example.com:@alice
+```
+
+The key has to be linked first (run `ssh` once), and the usual file size and
+storage limits apply. Each file is its own message, captioned with its name.
+`sftp` works too (`put notes.md general/`); its top folder lists the rooms and
+DMs you can post in. Nothing can be downloaded over SSH: files are read in
+`/files` or on the web page. Both the SFTP-based `scp` of OpenSSH 9.0 and later
+and the older protocol (`scp -O`) work.
 
 | Command | Does |
 |---|---|
@@ -806,9 +834,24 @@ services:
     volumes: ["./data:/var/sidechat"]
 ```
 
+To set it up on an existing install:
+
+1. Generate a token: `openssl rand -hex 32`, and put it in both services as
+   `SIDECHAT_INTERNAL_TOKEN`.
+2. Add `SIDECHAT_ROLE: backend` to the existing service and move its SSH port
+   mapping to the new frontend service, as above. Nothing in the data volume
+   changes.
+3. Start both. The frontend waits for the backend's `/health` before it takes
+   SSH connections.
+4. Open **Stats** on the admin page: **Servers** should list the backend and
+   the SSH frontend, with the frontend "following the backend". It says "not
+   reporting" if the frontend has been gone for 30 seconds, and "reconnecting
+   to the backend" while the backend restarts.
+
 Both containers need the same volume (and `SIDECHAT_DATA_KEY`, if you use
 [encryption at rest](#encryption-at-rest)), on the same host: SQLite can't be
-shared over a network filesystem. Pin the frontend's image tag separately so
+shared over a network filesystem. Files sent with `scp` go through the backend
+too. Pin the frontend's image tag separately so
 that pulling a new backend doesn't recreate it. The backend answers the
 frontend's `/internal/*` requests only with the token and only when they come
 straight to its port, not through a proxy that adds `X-Forwarded-For`.

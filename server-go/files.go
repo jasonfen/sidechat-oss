@@ -322,27 +322,46 @@ func handleFilesUpload(w http.ResponseWriter, r *http.Request) {
 	if !checkQuota(w, limits, sender, size) {
 		return
 	}
-
-	id := uuidV4()
-	storedName := id + strings.ToLower(nodeExtname(file.name))
-	mimeType := uploadMime(file.name)
-	if err := os.WriteFile(cfg.FilesDir+"/"+storedName, encFile(file.data), 0o666); err != nil {
-		panic(err)
-	}
-	dbName := file.name
-	if dbName == "" {
-		dbName = "unnamed"
-	}
-	mustExec("INSERT INTO files (id, filename, stored_name, size, mime_type, uploader, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		id, dbName, storedName, len(file.data), mimeType, sender, nowISO())
-
-	fileUploadsTotal.Add(1)
-	logEvent("file.uploaded", "uploader", sender, "size", len(file.data), "mime", strings.Split(mimeType, "/")[0], "id", id)
+	id, mimeType := storeFile(sender, file.name, file.data)
 	var respName any = undefined
 	if file.name != "" {
 		respName = file.name
 	}
 	writeJSON(w, 201, obj("id", id, "filename", respName, "size", len(file.data), "mime_type", mimeType))
+}
+
+// storeFile writes an upload (encrypted when at-rest encryption is on) and
+// its files row, not yet attached to a message. Limits are the caller's.
+func storeFile(sender, name string, data []byte) (id, mimeType string) {
+	id = uuidV4()
+	storedName := id + strings.ToLower(nodeExtname(name))
+	mimeType = uploadMime(name)
+	if err := os.WriteFile(cfg.FilesDir+"/"+storedName, encFile(data), 0o666); err != nil {
+		panic(err)
+	}
+	dbName := name
+	if dbName == "" {
+		dbName = "unnamed"
+	}
+	mustExec("INSERT INTO files (id, filename, stored_name, size, mime_type, uploader, uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		id, dbName, storedName, len(data), mimeType, sender, nowISO())
+	fileUploadsTotal.Add(1)
+	logEvent("file.uploaded", "uploader", sender, "size", len(data), "mime", strings.Split(mimeType, "/")[0], "id", id)
+	return id, mimeType
+}
+
+// uploadLimitError is why an upload of size bytes by sender is refused, or "".
+func uploadLimitError(sender string, size float64) string {
+	l := getFileSettings()
+	switch {
+	case size > l.maxFileSize:
+		return fmt.Sprintf("File too large (max %sMB)", jsNumString(l.maxFileSize/1024/1024))
+	case getUserFileStorage(sender)+size > l.maxUserStorage:
+		return fmt.Sprintf("User storage quota exceeded (%sMB per user)", jsNumString(math.Floor(l.maxUserStorage/1024/1024+0.5)))
+	case getTotalFileStorage()+size > l.maxTotalStorage:
+		return "Global storage quota exceeded"
+	}
+	return ""
 }
 
 // Text-only file creation from the UI (2.6.31): JSON-bodied, same storage

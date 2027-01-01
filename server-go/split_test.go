@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
 	gossh "golang.org/x/crypto/ssh"
 )
 
@@ -158,6 +159,26 @@ func TestSplitRoles(t *testing.T) {
 	if n := len(mustRows("SELECT id FROM messages WHERE content = 'sent while down'")); n != 0 {
 		t.Fatal("a post made while the backend was down should not be stored")
 	}
+
+	// A file sent to the frontend over SFTP (what scp uses) is stored and
+	// posted by the backend.
+	sc, err := sftp.NewClient(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := sc.Create("/general/split.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Write([]byte("sent through the frontend"))
+	if err := f.Close(); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	sc.Close()
+	waitFor("the upload never reached the backend", func() bool {
+		r := mustRow("SELECT m.sender FROM files f JOIN messages m ON m.id = f.message_id WHERE f.filename = 'split.txt'")
+		return r != nil && r.Str("sender") == "alice"
+	})
 }
 
 // Kicks for one User or key reach a split frontend; the restart's kick-all

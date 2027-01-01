@@ -39,6 +39,40 @@ func handleAdminStats(w http.ResponseWriter, r *http.Request) {
 		online = append(online, obj("name", u, "web", web[u], "ssh", term[u]))
 	}
 
+	// The processes serving SideChat: this one, and a split SSH frontend.
+	sshHere := 0
+	sshMu.Lock()
+	sshHere = len(sshLives)
+	sshMu.Unlock()
+	me := processInfo()
+	me.Set("web", sseClientCount())
+	if cfg.Role == roleAll {
+		me.Set("ssh", sshHere)
+	}
+	servers := []any{me}
+	if cfg.Role == roleBackend {
+		fe := obj("role", roleFrontend, "reporting", false)
+		if rep := frontendReport(); rep != nil {
+			if p, ok := rep["process"].(map[string]any); ok {
+				for _, k := range []string{"version", "sha", "uptime", "memBytes"} {
+					fe.Set(k, p[k])
+				}
+			}
+			n := 0
+			users, _ := rep["users"].(map[string]any)
+			for _, v := range users {
+				f, _ := v.(float64)
+				n += int(f)
+			}
+			at, _ := rep["at"].(float64)
+			fe.Set("ssh", n)
+			fe.Set("relay", rep["relay"])
+			fe.Set("seen", time.Now().Unix()-int64(at))
+			fe.Set("reporting", reportFresh(rep))
+		}
+		servers = append(servers, fe)
+	}
+
 	var dbBytes int64
 	for _, f := range []string{cfg.DBPath, cfg.DBPath + "-wal"} {
 		if fi, err := os.Stat(f); err == nil {
@@ -72,5 +106,6 @@ func handleAdminStats(w http.ResponseWriter, r *http.Request) {
 		"rooms", mustRows(`SELECT r.kind, r.slug, (SELECT group_concat(username, ' ↔ ') FROM room_members WHERE room_id = r.id) AS members, COUNT(*) AS n
 			FROM messages m JOIN rooms r ON r.id = m.room_id WHERE m.timestamp >= ? GROUP BY r.id ORDER BY n DESC LIMIT 10`, since),
 		"online", online,
+		"servers", servers,
 	))
 }

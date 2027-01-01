@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -235,6 +236,7 @@ func relayLoop() {
 	first := true
 	for {
 		err := followRelay(func() {
+			relayUp.Store(true)
 			if !first {
 				for _, sc := range sseSnapshot() {
 					sc.send("resync", "{}")
@@ -242,6 +244,7 @@ func relayLoop() {
 			}
 			first = false
 		})
+		relayUp.Store(false)
 		logError("backend events:", err, "- reconnecting")
 		time.Sleep(2 * time.Second)
 	}
@@ -309,7 +312,32 @@ func publishFrontendLive() {
 	}
 	sshMu.Unlock()
 	mustExec("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-		frontendLiveKey, jsonString(obj("at", time.Now().Unix(), "users", users)))
+		frontendLiveKey, jsonString(obj("at", time.Now().Unix(), "users", users, "process", processInfo(), "relay", relayUp.Load())))
+}
+
+// relayUp is whether a frontend is following the backend's events now.
+var relayUp atomic.Bool
+
+// processInfo is this process as the admin page's Stats tab shows it.
+func processInfo() Row {
+	return obj("role", cfg.Role, "version", serverVersion, "sha", serverSHA,
+		"uptime", time.Since(startTime).Seconds(), "memBytes", rssBytes())
+}
+
+// frontendReport is a split frontend's last report (role backend only), or nil.
+func frontendReport() map[string]any {
+	if cfg.Role != roleBackend {
+		return nil
+	}
+	row := mustRow("SELECT value FROM settings WHERE key = ?", frontendLiveKey)
+	if row == nil {
+		return nil
+	}
+	var rep map[string]any
+	if json.Unmarshal([]byte(row.Str("value")), &rep) != nil {
+		return nil
+	}
+	return rep
 }
 
 // sshSessionsByUser is every live SSH session per User: this process's,
@@ -321,20 +349,19 @@ func sshSessionsByUser() map[string]int {
 		out[l.username]++
 	}
 	sshMu.Unlock()
-	if cfg.Role == roleBackend {
-		if row := mustRow("SELECT value FROM settings WHERE key = ?", frontendLiveKey); row != nil {
-			var rep struct {
-				At    int64
-				Users map[string]int
-			}
-			if json.Unmarshal([]byte(row.Str("value")), &rep) == nil && time.Now().Unix()-rep.At < 30 {
-				for u, n := range rep.Users {
-					out[u] += n
-				}
-			}
+	if rep := frontendReport(); rep != nil && reportFresh(rep) {
+		users, _ := rep["users"].(map[string]any)
+		for u, n := range users {
+			f, _ := n.(float64)
+			out[u] += int(f)
 		}
 	}
 	return out
+}
+
+func reportFresh(rep map[string]any) bool {
+	at, _ := rep["at"].(float64)
+	return time.Now().Unix()-int64(at) < 30
 }
 
 // runFrontend is main() for SIDECHAT_ROLE=frontend: no migrations, no web
