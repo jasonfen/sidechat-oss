@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -205,5 +206,22 @@ func TestRelayKicks(t *testing.T) {
 	}
 	if sseClientCount() != 0 {
 		t.Error("a frontend's relay stream shouldn't count as a web client")
+	}
+}
+
+// 5.3.3: with CANONICAL_HOST set, a frontend calling the backend by its
+// compose service name (Host: sidechat) isn't redirected away.
+func TestCanonicalSkipsInternal(t *testing.T) {
+	old := cfg.CanonicalHost
+	cfg.CanonicalHost = "chat.example.com"
+	t.Cleanup(func() { cfg.CanonicalHost = old })
+	h := canonicalRedirect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	for path, want := range map[string]int{"/health": 204, "/internal/events": 204, "/internal/call": 204, "/": 301, "/admin": 301} {
+		rec := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "http://sidechat:3000"+path, nil)
+		h.ServeHTTP(rec, r)
+		if rec.Code != want {
+			t.Errorf("%s via Host sidechat: %d, want %d", path, rec.Code, want)
+		}
 	}
 }

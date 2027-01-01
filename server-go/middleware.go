@@ -274,7 +274,9 @@ func canonicalRedirect(next http.Handler) http.Handler {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !(r.Method == "POST" && r.URL.Path == "/csp-report") {
+		// A split SSH frontend reaches the backend by its compose service name.
+		internal := r.URL.Path == "/health" || strings.HasPrefix(r.URL.Path, "/internal/")
+		if !(r.Method == "POST" && r.URL.Path == "/csp-report") && !internal {
 			host := strings.Split(r.Host, ":")[0]
 			if host != "" && host != cfg.CanonicalHost && host != "localhost" && host != "127.0.0.1" {
 				redirect(w, "https://"+cfg.CanonicalHost+r.URL.RequestURI(), 301)

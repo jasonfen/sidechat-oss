@@ -1359,7 +1359,7 @@ func (m *tuiModel) View() tea.View {
 	}
 	out = append(out, strings.Split(stBox.Width(m.w).Render(compose), "\n")...)
 
-	help := "? help · ← rooms · ↑↓ select · ^R reply · ⇧Enter new line · ^D DM · /cmd · Esc quit"
+	help := "? help · ← rooms · ↑↓ select · r reply · ⇧Enter new line · ^D DM · /cmd · Esc quit"
 	switch {
 	case m.files.on && m.files.img != nil && m.files.direct:
 		help = "Esc back to the chat"
