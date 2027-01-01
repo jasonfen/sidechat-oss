@@ -196,3 +196,78 @@ func TestRevokeDeletesKeys(t *testing.T) {
 		t.Fatalf("%d keys left after revoke", n)
 	}
 }
+
+// 4.9.1: the server pings a chat session's connection, and drops a client
+// that stops answering.
+func TestSSHKeepAlive(t *testing.T) {
+	ev, wait, misses := sshKeepAliveEvery, sshKeepAliveWait, sshKeepAliveMisses
+	sshKeepAliveEvery, sshKeepAliveWait, sshKeepAliveMisses = 100*time.Millisecond, 100*time.Millisecond, 3
+	t.Cleanup(func() { sshKeepAliveEvery, sshKeepAliveWait, sshKeepAliveMisses = ev, wait, misses })
+	testSSHServer(t)
+	k, line := newTestKey(t)
+	linkKey(int64(1), line, nil, "alice")
+
+	dial := func(answer bool) (gossh.Conn, chan int) {
+		nc, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", cfg.SSHPort))
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, chans, reqs, err := gossh.NewClientConn(nc, "x", &gossh.ClientConfig{User: "x",
+			Auth: []gossh.AuthMethod{gossh.PublicKeys(k)}, HostKeyCallback: gossh.InsecureIgnoreHostKey()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pings := make(chan int, 100)
+		go func() {
+			n := 0
+			for r := range reqs {
+				if r.Type == "keepalive@openssh.com" {
+					n++
+					pings <- n
+					if answer {
+						r.Reply(false, nil) // what OpenSSH does
+					}
+				}
+			}
+			close(pings)
+		}()
+		c := gossh.NewClient(conn, chans, nil)
+		s, _ := c.NewSession()
+		s.RequestPty("xterm-256color", 24, 100, gossh.TerminalModes{})
+		s.Shell()
+		return conn, pings
+	}
+
+	live, pings := dial(true)
+	defer live.Close()
+	for i := 0; i < 5; i++ {
+		select {
+		case <-pings:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("only %d pings arrived", i)
+		}
+	}
+
+	dead, deadPings := dial(false)
+	defer dead.Close()
+	closed := make(chan struct{})
+	go func() { dead.Wait(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a client that never answers pings should be disconnected")
+	}
+	// One ping on the wire: x/crypto sends the next only after a reply, and
+	// the misses are counted by time.
+	if n := len(deadPings); n < 1 {
+		t.Fatal("the silent client was never pinged")
+	}
+	select {
+	case _, ok := <-pings:
+		if !ok {
+			t.Fatal("the answering client was disconnected too")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the answering client stopped getting pings")
+	}
+}

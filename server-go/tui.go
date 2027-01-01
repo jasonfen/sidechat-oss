@@ -123,6 +123,7 @@ type tuiModel struct {
 	showHelp    bool // the ? overlay
 	loc         *time.Location
 	bellOn      bool
+	lastRoom    string // the room to open first: the one left open last time, else general
 	w, h        int
 }
 
@@ -154,7 +155,10 @@ func newTUI(observerID int64, username string) *tuiModel {
 	sseMu.Unlock()
 	m.refreshUser()
 	m.loadPrefs("")
-	m.loadRooms("general")
+	m.loadRooms(m.lastRoom)
+	if r := m.curRoom(); r != nil && r.Slug != m.lastRoom { // left, or gone since
+		m.loadRooms("general")
+	}
 	m.recountBell()
 	return m
 }
@@ -163,12 +167,15 @@ func newTUI(observerID int64, username string) *tuiModel {
 // one, else the TZ the client sent (SendEnv TZ), else the server's
 // DEFAULT_TZ, else UTC.
 func (m *tuiModel) loadPrefs(clientTZ string) {
-	m.loc, m.bellOn = time.UTC, true
-	o := mustRow("SELECT tz, ssh_bell FROM observers WHERE id = ?", m.observerID)
+	m.loc, m.bellOn, m.lastRoom = time.UTC, true, "general"
+	o := mustRow("SELECT tz, ssh_bell, ssh_room FROM observers WHERE id = ?", m.observerID)
 	if o == nil {
 		return
 	}
 	m.bellOn = o.Int("ssh_bell") != 0
+	if r := o.Str("ssh_room"); r != "" {
+		m.lastRoom = r
+	}
 	for _, name := range []string{o.Str("tz"), clientTZ, os.Getenv("DEFAULT_TZ")} {
 		if name == "" {
 			continue
@@ -265,6 +272,10 @@ func (m *tuiModel) openRoom(i int) {
 		return
 	}
 	delete(m.unread, r.Slug)
+	if m.observerID > 0 && r.Slug != m.lastRoom {
+		m.lastRoom = r.Slug
+		mustExec("UPDATE observers SET ssh_room = ? WHERE id = ?", r.Slug, m.observerID)
+	}
 	m.msgs, m.hasOlder = loadMessagePage(r.ID, math.MaxInt64)
 	active := activePrincipalNames()
 	for _, u := range mustRows("SELECT username FROM room_members WHERE room_id = ? ORDER BY username", r.ID) {

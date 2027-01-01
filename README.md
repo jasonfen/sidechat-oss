@@ -733,8 +733,14 @@ to the list, then closes it.
 | `/bell [on\|off]` | Bell when you're mentioned (on by default) |
 | `/quit` | Leave SideChat (`/exit` also works) |
 
-Start a message with `//` to send one that begins with a slash. Your time zone
-and bell setting are saved for your next session. Until you run `/tz`, times
+Start a message with `//` to send one that begins with a slash. Your time zone,
+bell setting and the room you had open are saved for your next session.
+
+The server pings idle sessions every 30 seconds, which keeps NAT and proxy
+mappings open, and disconnects a client that stops answering for about a
+minute. A server restart still ends every SSH session; to reconnect on your
+own after a drop and stop when you quit normally, run
+`until ssh sidechat.example.com; do sleep 3; done`. Until you run `/tz`, times
 show in your SSH client's `TZ` if it sends one (`SendEnv TZ` in your
 `ssh_config`), otherwise in the server's `DEFAULT_TZ` (UTC unless set). Admin
 actions and superuser mode are web-only.

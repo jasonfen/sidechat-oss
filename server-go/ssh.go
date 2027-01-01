@@ -228,7 +228,52 @@ func sshProgram(s ssh.Session) *tea.Program {
 		return nil
 	}
 	h.chat = chat
+	go sshKeepAlive(s)
 	return prog
+}
+
+// 4.9.1: the server pings each chat session's connection. The traffic keeps
+// idle NAT and proxy mappings open, and a client that stops answering (a
+// laptop asleep, a dropped network) is disconnected after sshKeepAliveMisses
+// pings instead of holding a session slot until TCP gives up.
+var (
+	sshKeepAliveEvery  = 30 * time.Second
+	sshKeepAliveWait   = 15 * time.Second
+	sshKeepAliveMisses = 3
+)
+
+func sshKeepAlive(s ssh.Session) {
+	conn, ok := s.Context().Value(ssh.ContextKeyConn).(gossh.Conn)
+	if !ok {
+		return
+	}
+	t := time.NewTicker(sshKeepAliveEvery)
+	defer t.Stop()
+	missed := 0
+	for {
+		select {
+		case <-s.Context().Done():
+			return
+		case <-t.C:
+		}
+		reply := make(chan error, 1)
+		go func() { _, _, err := conn.SendRequest("keepalive@openssh.com", true, nil); reply <- err }()
+		select {
+		case err := <-reply:
+			if err != nil {
+				return // the connection is already gone
+			}
+			missed = 0 // any answer counts; OpenSSH replies "unsupported"
+		case <-time.After(sshKeepAliveWait):
+			if missed++; missed >= sshKeepAliveMisses {
+				logEvent("ssh.keepalive_timeout", "user", s.User(), "ip", addrIP(s.RemoteAddr()))
+				conn.Close()
+				return
+			}
+		case <-s.Context().Done():
+			return
+		}
+	}
 }
 
 // sshProgramOptions draws every session in full colour, as

@@ -149,3 +149,21 @@ func TestFilesBrowser(t *testing.T) {
 		t.Fatal("a second Esc should close the browser, not ask to quit")
 	}
 }
+
+// 4.9.1: a new SSH session opens the room the last one had open.
+func TestSSHReopensLastRoom(t *testing.T) {
+	m := tuiForKeys(t)
+	m.input.SetValue("/join #ops")
+	m.send()
+	m2 := newTUI(1, "alice")
+	defer m2.close()
+	if m2.curRoom().Slug != "ops" {
+		t.Fatalf("reopened %q, want ops", m2.curRoom().Slug)
+	}
+	mustExec("UPDATE observers SET ssh_room = 'old' WHERE id = 1") // a room alice can't read
+	m3 := newTUI(1, "alice")
+	defer m3.close()
+	if m3.curRoom().Slug != "general" {
+		t.Fatalf("an unreadable saved room should fall back to general, got %q", m3.curRoom().Slug)
+	}
+}

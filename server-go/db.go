@@ -265,6 +265,8 @@ var columnMigrations = []string{
 	// 4.2.2: SSH screen preferences, set with /tz and /bell.
 	"ALTER TABLE observers ADD COLUMN tz TEXT",
 	"ALTER TABLE observers ADD COLUMN ssh_bell INTEGER NOT NULL DEFAULT 1",
+	// 4.9.1: the room the SSH screen reopens on the next connect.
+	"ALTER TABLE observers ADD COLUMN ssh_room TEXT",
 }
 
 // 2.9.0: rooms. Every message belongs to one room, and a principal sees a
