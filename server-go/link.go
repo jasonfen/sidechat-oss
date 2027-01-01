@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -168,7 +169,12 @@ func (m *linkModel) check(username, password string) tea.Cmd {
 		authAttemptsTotal.Add(1)
 		status, body := linkKey(o.Get("id"), m.keyLine, "linked over SSH", o.Str("username"))
 		if status != 201 {
-			logEvent("ssh.link.fail", "username", o.Get("username"), "fingerprint", m.fp, "ip", ip, "reason", "link_refused")
+			reason, bot := "link_refused", body.Get("bot")
+			if r := body.Str("reason"); r != "" {
+				reason = r
+				logError(fmt.Sprintf("ssh link refused: %v tried to link bot %v's key %s from %s", o.Get("username"), bot, m.fp, ip))
+			}
+			logEvent("ssh.link.fail", "username", o.Get("username"), "fingerprint", m.fp, "ip", ip, "reason", reason, "bot", bot)
 			return linkResult{err: body.Str("error") + ".", quit: true}
 		}
 		k := body.Get("key").(Row)

@@ -83,7 +83,7 @@ func TestLinkKey(t *testing.T) {
 	_, botLine := newTestKey(t)
 	botFp, _ := computeFingerprint(botLine)
 	mustExec("INSERT INTO clients (name, public_key, fingerprint, status, registered_at) VALUES ('kbot', ?, ?, 'active', ?)", botLine+" bot", botFp, nowISO())
-	if st, b := linkKey(alice, botLine, nil, "alice"); st != 409 || !strings.Contains(b.Str("error"), "Bot") {
+	if st, b := linkKey(alice, botLine, nil, "alice"); st != 409 || b.Str("error") != "Key already registered" || b.Str("reason") != "bot_key" || b.Get("bot") != "kbot" {
 		t.Errorf("bot key: got %d %s", st, jsonString(b))
 	}
 

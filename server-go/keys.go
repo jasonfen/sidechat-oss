@@ -97,8 +97,10 @@ func linkKey(observerID any, line any, label any, addedBy string) (status int, b
 		return 409, obj("error", fmt.Sprintf("An account can have at most %d SSH keys; remove one first", maxKeysPerUser))
 	}
 	// Bots are identified by their Ed25519 key, fingerprinted differently.
-	if botFp, err := computeFingerprint(normalized); err == nil && mustRow("SELECT 1 FROM clients WHERE fingerprint = ?", botFp) != nil {
-		return 409, obj("error", "That key belongs to a Bot")
+	if botFp, err := computeFingerprint(normalized); err == nil {
+		if bot := mustRow("SELECT name FROM clients WHERE fingerprint = ?", botFp); bot != nil {
+			return 409, obj("error", "Key already registered", "reason", "bot_key", "bot", bot.Get("name"))
+		}
 	}
 	lbl := label
 	if nullish(lbl) || lbl == "" {
