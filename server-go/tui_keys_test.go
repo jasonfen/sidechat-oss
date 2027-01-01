@@ -1,6 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/binary"
+	"hash/crc32"
+	"image"
+	"image/color"
+	pngenc "image/png"
 	"os"
 	"strings"
 	"testing"
@@ -166,4 +172,65 @@ func TestSSHReopensLastRoom(t *testing.T) {
 	if m3.curRoom().Slug != "general" {
 		t.Fatalf("an unreadable saved room should fall back to general, got %q", m3.curRoom().Slug)
 	}
+}
+
+// 5.1.0: pictures in /files are previewed as a Bubble Tea image in the body.
+func TestFilesImagePreview(t *testing.T) {
+	m := tuiForKeys(t)
+	cfg.FilesDir = t.TempDir()
+	now := nowISO()
+	mustExec("INSERT INTO messages (id, timestamp, sender, content, room_id) VALUES (901, ?, 'bot1', 'pics', 1)", now)
+	var png bytes.Buffer
+	pic := image.NewRGBA(image.Rect(0, 0, 40, 20))
+	pic.Set(1, 1, color.RGBA{255, 0, 0, 255})
+	pngenc.Encode(&png, pic)
+	os.WriteFile(cfg.FilesDir+"/p.png", png.Bytes(), 0o600)
+	os.WriteFile(cfg.FilesDir+"/bad.png", []byte("not a png"), 0o600)
+	mustExec(`INSERT INTO files (id, filename, stored_name, size, mime_type, uploader, message_id, uploaded_at) VALUES
+		('f-pic', 'shot.png', 'p.png', ?, 'image/png', 'bot1', 901, ?), ('f-bad', 'broken.png', 'bad.png', 9, 'image/png', 'bot1', 901, ?)`, png.Len(), now, now)
+	m.input.SetValue("/files")
+	m.send()
+	pick := func(name string) {
+		for i, f := range m.files.list {
+			if f.Name == name {
+				m.files.sel = i
+			}
+		}
+		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	}
+	pick("broken.png")
+	if m.files.img != nil || !strings.Contains(m.status, "/files/f-bad/download") {
+		t.Fatalf("an unreadable picture should fall back to its link: %q", m.status)
+	}
+	pick("shot.png")
+	v := m.View()
+	if m.files.img == nil || len(v.Images) != 1 {
+		t.Fatalf("no image in the view (status %q)", m.status)
+	}
+	leftW, rw, bodyH := m.dims()
+	im := v.Images[0]
+	if im.X != leftW+3 || im.Y != 2 || im.Width != rw || im.Height != bodyH-1 || im.Key != "f-pic" {
+		t.Fatalf("image box %+v, want x=%d y=2 w=%d h=%d", im, leftW+3, rw, bodyH-1)
+	}
+	if !strings.Contains(ansi.Strip(v.Content), "40×20") {
+		t.Error("the header should give the picture's size")
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if m.files.img != nil || len(m.View().Images) != 0 {
+		t.Fatal("Esc should drop the picture")
+	}
+	if _, why := decodePreviewImage(hugePNGHeader()); !strings.Contains(why, "too big") {
+		t.Fatalf("a huge picture should be refused before decoding, got %q", why)
+	}
+}
+
+// hugePNGHeader is a PNG whose header claims 20000×20000 pixels.
+func hugePNGHeader() []byte {
+	var b bytes.Buffer
+	pngenc.Encode(&b, image.NewGray(image.Rect(0, 0, 1, 1)))
+	raw := b.Bytes()
+	binary.BigEndian.PutUint32(raw[16:], 20000) // IHDR width
+	binary.BigEndian.PutUint32(raw[20:], 20000) // IHDR height
+	binary.BigEndian.PutUint32(raw[29:], crc32.ChecksumIEEE(raw[12:29]))
+	return raw
 }

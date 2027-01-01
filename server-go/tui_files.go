@@ -3,6 +3,10 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"os"
 	"path"
 	"strings"
@@ -27,9 +31,36 @@ type tuiFiles struct {
 	on     bool
 	list   []tuiFileRow
 	sel    int
-	name   string   // the previewed file, "" in the list
-	lines  []string // its rendered lines
-	scroll int      // first preview line shown
+	name   string      // the previewed file, "" in the list
+	lines  []string    // its rendered lines
+	scroll int         // first preview line shown
+	img    image.Image // 5.1.0: a previewed picture, drawn by Bubble Tea
+	imgID  string      // its file id, so the terminal gets the picture once
+}
+
+// maxPreviewPixels caps a picture's decoded size (4 bytes a pixel): a 4K
+// screenshot fits; a decompression bomb doesn't.
+const maxPreviewPixels = 12_000_000
+
+var imageExts = map[string]bool{".png": true, ".jpg": true, ".jpeg": true, ".gif": true}
+
+func isImage(f tuiFileRow) bool {
+	return imageExts[strings.ToLower(path.Ext(f.Name))] || f.Mime == "image/png" || f.Mime == "image/jpeg" || f.Mime == "image/gif"
+}
+
+func decodePreviewImage(data []byte) (image.Image, string) {
+	c, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil, "isn't a PNG, JPEG or GIF SideChat can read"
+	}
+	if c.Width*c.Height > maxPreviewPixels {
+		return nil, fmt.Sprintf("is too big to preview (%d×%d)", c.Width, c.Height)
+	}
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, "couldn't be decoded"
+	}
+	return img, ""
 }
 
 var textExts = map[string]bool{".md": true, ".markdown": true, ".txt": true, ".log": true, ".json": true, ".yaml": true, ".yml": true,
@@ -72,7 +103,7 @@ func (m *tuiModel) filesKey(key string) {
 		last := max(len(f.lines)-bodyH, 0)
 		switch key {
 		case "esc", "left", "q":
-			f.name, f.lines, f.scroll = "", nil, 0
+			f.name, f.lines, f.scroll, f.img, f.imgID = "", nil, 0, nil, ""
 		case "up":
 			f.scroll = max(f.scroll-1, 0)
 		case "down":
@@ -100,6 +131,20 @@ func (m *tuiModel) filesKey(key string) {
 			return
 		}
 		row := f.list[f.sel]
+		if isImage(row) {
+			data, err := readStoredFile(row.ID)
+			if err != nil {
+				m.status = "Couldn't read " + cleanText(row.Name) + "."
+				return
+			}
+			img, why := decodePreviewImage(data)
+			if img == nil {
+				m.status = cleanText(row.Name) + " " + why + "; download it at " + fileURL(row.ID)
+				return
+			}
+			f.name, f.scroll, f.lines, f.img, f.imgID = row.Name, 0, nil, img, row.ID
+			return
+		}
 		if !previewable(row) {
 			m.status = "No preview for " + cleanText(row.Name) + "; download it at " + fileURL(row.ID)
 			return
@@ -164,6 +209,10 @@ func renderPreview(name string, data []byte, width int) []string {
 // filesBody is the browser's view of the body area.
 func (m *tuiModel) filesBody(rw, bodyH int) []string {
 	f := m.files
+	if f.img != nil {
+		b := f.img.Bounds()
+		return []string{stTitle.Render(cleanText(f.name)) + stDim.Render(fmt.Sprintf("  %d×%d", b.Dx(), b.Dy()))}
+	}
 	if f.name != "" {
 		head := stTitle.Render(cleanText(f.name)) + stDim.Render(fmt.Sprintf("  lines %d-%d of %d", f.scroll+1, min(f.scroll+bodyH-1, len(f.lines)), len(f.lines)))
 		end := min(f.scroll+bodyH-1, len(f.lines))

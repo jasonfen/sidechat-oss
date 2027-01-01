@@ -1333,6 +1333,8 @@ func (m *tuiModel) View() tea.View {
 
 	help := "? help · ← rooms · ↑↓ select · ^R reply · ⇧Enter new line · ^D DM · /cmd · Esc quit"
 	switch {
+	case m.files.on && m.files.img != nil:
+		help = "Esc back to the list"
 	case m.files.on && m.files.name != "":
 		help = "↑↓ PgUp/PgDn scroll · Esc back to the list"
 	case m.files.on:
@@ -1353,5 +1355,14 @@ func (m *tuiModel) View() tea.View {
 	}
 	out = append(out, pad(foot, m.w))
 	v.SetContent(strings.Join(out, "\n"))
+	if m.files.on && m.files.img != nil && bodyH > 1 {
+		x := 0
+		if leftW > 0 {
+			x = leftW + 3 // the sidebar and " │ "
+		}
+		// Bubble Tea picks kitty graphics, sixel or iTerm2 images when the
+		// terminal answers for them, and colored half-blocks otherwise.
+		v.Images = []tea.Image{{Image: m.files.img, Key: m.files.imgID, X: x, Y: 2, Width: rw, Height: bodyH - 1}}
+	}
 	return v
 }

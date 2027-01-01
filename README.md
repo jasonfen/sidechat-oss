@@ -718,8 +718,11 @@ and most phone apps. The compose box grows to six lines.
 
 `/files` lists the room's attachments, newest first. Enter on a text file
 (`.md`, `.txt`, `.json`, source files and the like) opens a scrollable preview,
-with Markdown formatted; other files show their download link. Esc goes back
-to the list, then closes it.
+with Markdown formatted. PNG, JPEG and GIF pictures are drawn in the screen:
+sharp in terminals with the kitty graphics protocol (kitty, Ghostty), Sixel or
+iTerm2 images (WezTerm, iTerm2, foot, Windows Terminal), and as colored blocks
+everywhere else. Other files show their download link. Esc goes back to the
+list, then closes it.
 
 | Command | Does |
 |---|---|
@@ -727,7 +730,7 @@ to the list, then closes it.
 | `/join #room` | Open one of your rooms |
 | `/msg @user [text]` | Open a DM, sending `text` if given |
 | `/who` | Who is in this room |
-| `/files` | Browse this room's files and preview text and Markdown |
+| `/files` | Browse this room's files and preview text, Markdown and pictures |
 | `/read` | Mark all your mentions read (same as Ctrl-X) |
 | `/tz [Area/City]` | Show or set your time zone |
 | `/bell [on\|off]` | Bell when you're mentioned (on by default) |
