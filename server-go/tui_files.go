@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"golang.org/x/image/draw"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -132,17 +133,7 @@ func (m *tuiModel) filesKey(key string) {
 		}
 		row := f.list[f.sel]
 		if isImage(row) {
-			data, err := readStoredFile(row.ID)
-			if err != nil {
-				m.status = "Couldn't read " + cleanText(row.Name) + "."
-				return
-			}
-			img, why := decodePreviewImage(data)
-			if img == nil {
-				m.status = cleanText(row.Name) + " " + why + "; download it at " + fileURL(row.ID)
-				return
-			}
-			f.name, f.scroll, f.lines, f.img, f.imgID = row.Name, 0, nil, img, row.ID
+			m.previewPicture(row)
 			return
 		}
 		if !previewable(row) {
@@ -234,4 +225,88 @@ func (m *tuiModel) filesBody(rw, bodyH int) []string {
 		out = append(out, l)
 	}
 	return out
+}
+
+// --- Picture previews in the feed (5.2.0) ---
+
+const (
+	thumbRows = 8  // rows a feed preview takes
+	maxThumbs = 48 // previews kept per session
+)
+
+type thumbPos struct {
+	line int // the layout line of its first row
+	id   string
+	img  image.Image
+	cols int
+}
+
+// thumb is a feed-sized copy of picture f, or nil when f isn't one SideChat
+// can show. Decoded once per session.
+// ponytail: decoded on the first layout and never evicted; past maxThumbs
+// new pictures keep just their 📎 line. Add an LRU if sessions live that long.
+func (m *tuiModel) thumb(f tuiFile) image.Image {
+	if f.ID == "" || !isImage(tuiFileRow{Name: f.Filename, Mime: f.Mime}) {
+		return nil
+	}
+	if img, ok := m.thumbs[f.ID]; ok {
+		return img
+	}
+	if len(m.thumbs) >= maxThumbs {
+		return nil
+	}
+	var img image.Image
+	if data, err := readStoredFile(f.ID); err == nil {
+		if full, _ := decodePreviewImage(data); full != nil {
+			img = shrink(full, 480, 240)
+		}
+	}
+	m.thumbs[f.ID] = img
+	return img
+}
+
+// shrink scales src down to fit w×h pixels, keeping its shape.
+func shrink(src image.Image, w, h int) image.Image {
+	b := src.Bounds()
+	s := min(float64(w)/float64(b.Dx()), float64(h)/float64(b.Dy()), 1)
+	dst := image.NewRGBA(image.Rect(0, 0, max(int(float64(b.Dx())*s), 1), max(int(float64(b.Dy())*s), 1)))
+	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), src, b, draw.Src, nil)
+	return dst
+}
+
+// thumbCols is a preview's width in cells: its shape at thumbRows high
+// (a cell is about twice as tall as wide), at most 40 or the room there is.
+func thumbCols(img image.Image, room int) int {
+	b := img.Bounds()
+	return max(min(thumbRows*2*b.Dx()/max(b.Dy(), 1), 40, room), 1)
+}
+
+// openPicture shows msg's first picture full size, over the /files list.
+func (m *tuiModel) openPicture(msg tuiMessage) {
+	for _, f := range msg.Files {
+		row := tuiFileRow{ID: f.ID, Name: f.Filename, Mime: f.Mime, Size: f.Size}
+		if f.ID != "" && isImage(row) {
+			m.openFiles()
+			if m.files.on {
+				m.previewPicture(row)
+			}
+			return
+		}
+	}
+}
+
+// previewPicture opens row full size in /files, or says why it can't.
+func (m *tuiModel) previewPicture(row tuiFileRow) {
+	data, err := readStoredFile(row.ID)
+	if err != nil {
+		m.status = "Couldn't read " + cleanText(row.Name) + "."
+		return
+	}
+	img, why := decodePreviewImage(data)
+	if img == nil {
+		m.status = cleanText(row.Name) + " " + why + "; download it at " + fileURL(row.ID)
+		return
+	}
+	f := &m.files
+	f.name, f.scroll, f.lines, f.img, f.imgID = row.Name, 0, nil, img, row.ID
 }

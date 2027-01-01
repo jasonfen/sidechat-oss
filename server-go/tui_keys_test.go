@@ -234,3 +234,52 @@ func hugePNGHeader() []byte {
 	binary.BigEndian.PutUint32(raw[29:], crc32.ChecksumIEEE(raw[12:29]))
 	return raw
 }
+
+// 5.2.0: a picture in the feed gets a small preview under its message, drawn
+// at the rows the layout left for it; Enter on the message opens it full size.
+func TestFeedPicturePreview(t *testing.T) {
+	m := tuiForKeys(t)
+	cfg.FilesDir = t.TempDir()
+	var png bytes.Buffer
+	pngenc.Encode(&png, image.NewRGBA(image.Rect(0, 0, 800, 400)))
+	os.WriteFile(cfg.FilesDir+"/p.png", png.Bytes(), 0o600)
+	now := nowISO()
+	mustExec("INSERT INTO messages (id, timestamp, sender, content, room_id) VALUES (950, ?, 'bot1', 'a screenshot', 1), (951, ?, 'bot1', 'after it', 1)", now, now)
+	mustExec(`INSERT INTO files (id, filename, stored_name, size, mime_type, uploader, message_id, uploaded_at) VALUES
+		('f-shot', 'shot.png', 'p.png', ?, 'image/png', 'bot1', 950, ?)`, png.Len(), now)
+	m.openRoom(m.cur)
+	v := m.View()
+	if len(v.Images) != 1 {
+		t.Fatalf("want one preview in the feed, got %d", len(v.Images))
+	}
+	im := v.Images[0]
+	leftW, _, _ := m.dims()
+	if im.Key != "thumb:f-shot" || im.Height != thumbRows || im.Width != 32 || im.X != leftW+6 || im.Image.Bounds().Dx() > 480 {
+		t.Fatalf("preview %+v (bounds %v)", im, im.Image.Bounds())
+	}
+	// The rows under the 📎 line are left blank for it, and "after it" follows.
+	rows := strings.Split(ansi.Strip(v.Content), "\n")
+	clip := rows[im.Y-1]
+	if !strings.Contains(clip, "shot.png") || strings.TrimSpace(rows[im.Y][strings.LastIndex(rows[im.Y], "│")+len("│"):]) != "" || !strings.Contains(rows[im.Y+thumbRows], "after it") {
+		t.Fatalf("y=%d rows around the preview:\n%s", im.Y, strings.Join(rows[im.Y-2:], "\n"))
+	}
+	// Select the picture's message and press Enter: it opens full size.
+	for i, msg := range m.msgs {
+		if msg.ID == 950 {
+			m.sel = i
+		}
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if !m.files.on || m.files.imgID != "f-shot" || len(m.View().Images) != 1 || m.View().Images[0].Key != "f-shot" {
+		t.Fatalf("Enter didn't open the picture (status %q)", m.status)
+	}
+	// Scrolled far enough up, the preview leaves the screen.
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	m.scroll = 1000
+	for _, im := range m.View().Images {
+		if im.Y+thumbRows > 1 {
+			t.Fatalf("a preview above the top still drawn: %+v", im)
+		}
+	}
+}

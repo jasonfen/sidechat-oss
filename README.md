@@ -712,6 +712,7 @@ Press `?` (or `/help`) for every key and command.
 | Ctrl-N / Ctrl-P | Next / previous room |
 | ↑ ↓ | Select a message (its receipts show in the footer) |
 | Ctrl-R | Reply to the selected message |
+| Enter (compose box empty) | Open the selected message's picture full size |
 | PgUp / PgDn | Scroll |
 | Tab | Complete an `@name` |
 | Ctrl-D (or Ctrl-O) | Start a DM: type a username, Enter |
@@ -722,6 +723,9 @@ Enter sends. Shift-Enter starts a new line in terminals that report it
 (Ghostty, WezTerm, kitty, iTerm2 and others with the kitty keyboard protocol);
 Alt-Enter and Ctrl-J do the same everywhere, including Windows' built-in `ssh`
 and most phone apps. The compose box grows to six lines.
+
+Pictures (PNG, JPEG, GIF) also show as a small preview under their message in
+the feed, 8 rows tall; select the message and press Enter to see it full size.
 
 `/files` lists the room's attachments, newest first (↑↓ pick, Enter opens, Esc
 goes back to the list, then closes it):

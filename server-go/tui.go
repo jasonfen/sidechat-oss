@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"image"
 	"math"
 	"os"
 	"regexp"
@@ -58,8 +59,10 @@ var (
 const tuiPage = 50 // messages per history page
 
 type tuiFile struct {
+	ID       string `json:"id"`
 	Filename string `json:"filename"`
 	Size     int64  `json:"size"`
+	Mime     string `json:"mime_type"`
 }
 
 // tuiMessage is the API's message object, as GET /messages and the
@@ -111,9 +114,11 @@ type tuiModel struct {
 	// 4.9.0: ← from an empty compose box moves to the room list.
 	roomFocus bool
 	roomSel   int
-	files     tuiFiles // the /files browser and its preview
-	saved     string   // the compose text while the DM prompt is up
-	comp      struct { // Tab completion in progress
+	files     tuiFiles               // the /files browser and its preview
+	thumbs    map[string]image.Image // 5.2.0: feed previews by file id (nil: none)
+	thumbAt   []thumbPos             // where the last layout put them
+	saved     string                 // the compose text while the DM prompt is up
+	comp      struct {               // Tab completion in progress
 		active    bool
 		pos, idx  int
 		base, was string
@@ -148,7 +153,7 @@ func newCompose() textarea.Model {
 func newTUI(observerID int64, username string) *tuiModel {
 	in := newCompose()
 	m := &tuiModel{observerID: observerID, me: username, input: in, sel: -1,
-		unread: map[string]int{}, readDone: map[int64]bool{}, done: make(chan struct{})}
+		unread: map[string]int{}, readDone: map[int64]bool{}, thumbs: map[string]image.Image{}, done: make(chan struct{})}
 	m.sub = &sseClient{username: username, observerID: observerID, wake: make(chan struct{}, 1)}
 	sseMu.Lock()
 	sseClients[m.sub] = true
@@ -551,6 +556,7 @@ func (m *tuiModel) dims() (leftW, rightW, bodyH int) {
 // layout renders the open room's messages as screen lines of at most
 // width cells; owner[i] is the message index of line i (-1: a date line).
 func (m *tuiModel) layout(width int) (lines []string, owner []int) {
+	m.thumbAt = m.thumbAt[:0]
 	day := ""
 	for i, msg := range m.msgs {
 		t, _ := parseISO(msg.Timestamp)
@@ -592,6 +598,16 @@ func (m *tuiModel) layout(width int) (lines []string, owner []int) {
 					l = "  " + l // continuation lines hang under the time
 				}
 				lines, owner = append(lines, bar+l), append(owner, i)
+			}
+		}
+		// Pictures get a small preview under the message: blank rows here,
+		// drawn over by View.
+		for _, f := range msg.Files {
+			if img := m.thumb(f); img != nil {
+				m.thumbAt = append(m.thumbAt, thumbPos{line: len(lines), id: f.ID, img: img, cols: thumbCols(img, width-3)})
+				for range thumbRows {
+					lines, owner = append(lines, bar), append(owner, i)
+				}
 			}
 		}
 	}
@@ -952,6 +968,10 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 			m.openDM()
 			return nil, true
 		}
+		if strings.TrimSpace(m.input.Value()) == "" && m.sel >= 0 && m.sel < len(m.msgs) {
+			m.openPicture(m.msgs[m.sel]) // Enter on a selected message with a picture
+			return nil, true
+		}
 		return m.send(), true
 	}
 	return nil, false
@@ -1057,7 +1077,7 @@ var tuiCommands = []struct{ name, args, help string }{
 	{"/join", "#room", "open one of your rooms"},
 	{"/msg", "@user [text]", "open a DM, sending text if given"},
 	{"/who", "", "who is in this room"},
-	{"/files", "", "browse this room's files; Enter previews text and .md"},
+	{"/files", "", "browse this room's files; Enter previews text, Markdown and pictures"},
 	{"/read", "", "mark all your mentions read (also ^X)"},
 	{"/tz", "[Area/City]", "show or set your time zone"},
 	{"/bell", "[on|off]", "bell when you're mentioned"},
@@ -1143,6 +1163,7 @@ func helpLines() []string {
 		{"^N / ^P", "next / previous room"},
 		{"↑ ↓", "select a message (shows its receipts)"},
 		{"^R", "reply to the selected message"},
+		{"Enter", "on a selected message with a picture: open it full size"},
 		{"PgUp / PgDn", "scroll"},
 		{"Tab", "complete an @name"},
 		{"⇧Enter", "new line (or Alt+Enter, ^J)"},
@@ -1355,6 +1376,19 @@ func (m *tuiModel) View() tea.View {
 	}
 	out = append(out, pad(foot, m.w))
 	v.SetContent(strings.Join(out, "\n"))
+	if !m.files.on && !m.showHelp && !(m.roomFocus && leftW == 0) {
+		x := 3 // the mention bar and the hanging indent
+		if leftW > 0 {
+			x += leftW + 3
+		}
+		padTop := bodyH - (bottom - top)
+		clip := image.Rect(x, 1, m.w, 1+bodyH)
+		for _, t := range m.thumbAt {
+			if y := 1 + padTop + t.line - top; y+thumbRows > 1 && y < 1+bodyH {
+				v.Images = append(v.Images, tea.Image{Image: t.img, Key: "thumb:" + t.id, X: x, Y: y, Width: t.cols, Height: thumbRows, Clip: &clip})
+			}
+		}
+	}
 	if m.files.on && m.files.img != nil && bodyH > 1 {
 		x := 0
 		if leftW > 0 {
