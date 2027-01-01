@@ -392,6 +392,7 @@ func runFrontend() {
 		fatal(err)
 	}
 	go relayLoop()
+	go auditWriter()
 	stopSSH := startSSH()
 	every(10*time.Second, publishFrontendLive)
 

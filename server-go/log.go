@@ -18,8 +18,10 @@ func localTimestamp() string { return time.Now().Format("2006-01-02T15:04:05") }
 // {"ts":…,"event":…,"username":…,"ip":…}: keys in the order given, an
 // undefined value dropped and nil printed as null, like JSON.stringify.
 func logEvent(event string, kv ...any) {
-	fields := append([]any{"ts", localTimestamp(), "event", event}, kv...)
-	fmt.Fprintln(os.Stdout, jsonString(obj(fields...)))
+	ts := localTimestamp()
+	line := jsonString(obj(append([]any{"ts", ts, "event", event}, kv...)...))
+	fmt.Fprintln(os.Stdout, line)
+	auditRecord(ts, event, line)
 }
 
 // logError is console.error.

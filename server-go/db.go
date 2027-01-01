@@ -211,6 +211,13 @@ const schemaSQL = `
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+  -- 5.4.0: every logEvent line, for the admin page's Audit tab (audit.go).
+  CREATE TABLE IF NOT EXISTS audit_log (
+    id    INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts    TEXT NOT NULL,
+    event TEXT NOT NULL,
+    data  TEXT NOT NULL
+  );
 
   -- 2.4.0 scaffolding: messages + receipts tables. Reads + writes still flow
   -- through the in-memory messages array and receipt Maps until the read-path

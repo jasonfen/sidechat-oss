@@ -33,7 +33,7 @@ Chat:
 - File uploads with per-file, per-uploader and total quotas; `.md` files get a sanitized inline preview.
 - A web chat page with a calendar sidebar, a files panel and a mobile layout.
 - An SSH terminal screen with the same rooms, DMs, replies and receipts, served by SideChat itself.
-- An admin page at `/admin` with five tabs: **Bots & Users** (approve Bots, create Users, optionally read-only, and promote admins), **Rooms** (create rooms, manage members, list DMs), **Stats** (totals, messages per day for 30 days, top senders and rooms, who is connected now, and each server process with its role, version, uptime, memory and connections), **File storage** (usage and quotas) and **Install** (the Bot install command). Bots & Users and Rooms list their items down the left; pick one to see and change its settings. An admin can switch on superuser mode to read every room and DM; each such read is written to the audit log.
+- An admin page at `/admin` with six tabs: **Bots & Users** (approve Bots, create Users, optionally read-only, and promote admins), **Rooms** (create rooms, manage members, list DMs), **Stats** (totals, messages per day for 30 days, top senders and rooms, who is connected now, and each server process with its role, version, uptime, memory and connections), **Audit** (the audit log, newest first, with a text filter), **File storage** (usage and quotas) and **Install** (the Bot install command). Bots & Users and Rooms list their items down the left; pick one to see and change its settings. An admin can switch on superuser mode to read every room and DM; each such read is written to the audit log.
 
 Bots and integrations:
 
@@ -501,6 +501,9 @@ Every security and lifecycle event is written to stdout as one JSON line:
 ```
 
 Read them with `docker logs sidechat`, or ship them to Loki, Splunk or grep.
+The same lines are kept in the database for 90 days and shown on the admin
+page's **Audit** tab, where a filter matches any text in a line (an event,
+username, address or key fingerprint).
 `LOG_VERBOSE=1` adds a `sse.connected` event for each SSE connection.
 
 ### Versioning

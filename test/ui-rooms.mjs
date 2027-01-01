@@ -168,6 +168,15 @@ ok(await adm.isVisible("#chart-tip") && /: \d+ messages?$/.test(await adm.textCo
 ok((await adm.textContent("#stats-online")).includes("boss"), "Connected now lists the admin's own page");
 ok((await adm.textContent("#stats-servers")).includes("Web and SSH") && /\d+(\.\d+)? (KB|MB)/.test(await adm.textContent("#stats-servers")), "the Servers table shows the process, its memory and connections");
 await adm.screenshot({ path: SHOTS + "/admin-stats.png", fullPage: true });
+await adm.click('.tabs button[data-tab="audit"]');
+await adm.waitForSelector("#audit-list table");
+ok(adm.url().endsWith("#audit") && (await adm.textContent("#audit-list")).includes("room.created"), "the Audit tab lists logged events");
+await adm.fill("#audit-q", "slug=ops-no-such");
+await adm.waitForFunction(() => document.querySelector("#audit-list").textContent.includes("No events match"));
+await adm.fill("#audit-q", "ops");
+await adm.waitForFunction(() => document.querySelector("#audit-list").textContent.includes("room.created"));
+ok(true, "the Audit filter narrows and widens the list");
+await adm.screenshot({ path: SHOTS + "/admin-audit.png", fullPage: true });
 
 // A long reply chain keeps its width on a phone (4.8.1: indentation stops after a few levels).
 let parent = null;

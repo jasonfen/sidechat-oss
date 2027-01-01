@@ -243,6 +243,7 @@ func main() {
 	if cfg.MetricsToken == "" {
 		logError("  WARN: /metrics is public — set METRICS_TOKEN to gate it behind a bearer token")
 	}
+	go auditWriter()
 	stopSSH := func() {}
 	if cfg.Role == roleBackend {
 		loadHostFP() // the frontend serves SSH; /keys still shows its host key

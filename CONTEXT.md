@@ -174,7 +174,7 @@ _Avoid_: Attachment, Upload (both are fine as verbs — "a Message attaches File
 ### Operator views
 
 **Admin Console**:
-The Admin page at `/admin`, in five tabs (4.8.0): **Bots & Users** (pending and active Bots, Users), **Rooms** (Rooms and DMs), **Stats** (totals, messages per day, top senders and Rooms, who is connected, and a **Servers** table of each process with its Role, version, uptime, memory and connections; from `GET /admin/stats`), **File Storage** (usage and quotas) and **Install** (the Bot Install command). Bots & Users and Rooms list their items in a left column; picking one shows its settings in the middle, and **+ New user** / **+ New room** open the create forms. The open tab and picked item are kept in the URL hash (`/admin#people/user:3`, `/admin#rooms/room:2`).
+The Admin page at `/admin`, in six tabs (4.8.0; Audit in 5.4.0): **Bots & Users** (pending and active Bots, Users), **Rooms** (Rooms and DMs), **Stats** (totals, messages per day, top senders and Rooms, who is connected, and a **Servers** table of each process with its Role, version, uptime, memory and connections; from `GET /admin/stats`), **Audit** (every audit-log line from the last 90 days, newest first, filtered by text; from `GET /admin/audit`, stored in the `audit_log` table by both the backend and the SSH frontend), **File Storage** (usage and quotas) and **Install** (the Bot Install command). Bots & Users and Rooms list their items in a left column; picking one shows its settings in the middle, and **+ New user** / **+ New room** open the create forms. The open tab and picked item are kept in the URL hash (`/admin#people/user:3`, `/admin#rooms/room:2`).
 _Avoid_: Settings menu, Admin panel.
 
 **Heartbeat**:

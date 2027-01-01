@@ -65,6 +65,12 @@
   #og-mascot:hover { opacity: 0.85; }
   .dim { color: #484f58; }
   .err { color: #f85149; }
+  .audit-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  .audit-bar input { flex: 1; min-width: 220px; padding: 6px 10px; background: #010409; border: 1px solid #30363d; border-radius: 6px; color: #c9d1d9; font-family: inherit; font-size: 13px; outline: none; }
+  .audit-bar input:focus { border-color: #58a6ff; }
+  #audit-list td:first-child { white-space: nowrap; }
+  #audit-list td:last-child { word-break: break-word; font-family: ui-monospace, monospace; font-size: 12px; }
+  #audit-more { margin-top: 12px; }
   .empty { color: #484f58; padding: 16px 12px; font-style: italic; }
   .install-cmd { background: #010409; border: 1px solid #21262d; border-radius: 6px; padding: 10px 14px; margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
   .install-cmd code { color: #79c0ff; font-size: 13px; word-break: break-all; flex: 1; }
@@ -127,6 +133,7 @@
     <button role="tab" data-tab="people" aria-selected="true">Bots &amp; Users</button>
     <button role="tab" data-tab="rooms" aria-selected="false">Rooms</button>
     <button role="tab" data-tab="stats" aria-selected="false">Stats</button>
+    <button role="tab" data-tab="audit" aria-selected="false">Audit</button>
     <button role="tab" data-tab="files" aria-selected="false">File Storage</button>
     <button role="tab" data-tab="install" aria-selected="false">Install</button>
   </div>
@@ -184,6 +191,15 @@
       <div><h4>Since the server started <span class="dim" id="stats-up"></span></h4><div id="stats-since"></div></div>
     </div>
   </div>
+  <div class="tab-panel" id="tab-audit" role="tabpanel" hidden>
+    <div class="audit-bar">
+      <input id="audit-q" type="search" placeholder="Filter: event, user, address, key..." aria-label="Filter the audit log" />
+      <button class="btn" id="audit-refresh">Refresh</button>
+      <span class="dim" id="audit-note"></span>
+    </div>
+    <div id="audit-list"><div class="empty">Loading...</div></div>
+    <button class="btn" id="audit-more" hidden>Load older</button>
+  </div>
   <div class="tab-panel" id="tab-files" role="tabpanel" hidden>
   <div class="section" id="sec-files">
     <div id="file-stats" class="empty">Loading...</div>
@@ -213,7 +229,7 @@
 
   // Tabs, and the item picked in each tab's left list, live in the URL hash:
   // #people/user:3, #rooms/room:2, #files, #install.
-  var TABS = ['people', 'rooms', 'stats', 'files', 'install'];
+  var TABS = ['people', 'rooms', 'stats', 'audit', 'files', 'install'];
   var tab = 'people';
   var sel = { people: '', rooms: '' };
   function parseHash() {
@@ -229,7 +245,7 @@
     document.querySelectorAll('.tab-panel').forEach(function(p) { p.hidden = p.id !== 'tab-' + name; });
   }
   document.querySelectorAll('.tabs button').forEach(function(b) {
-    b.addEventListener('click', function() { showTab(b.dataset.tab); setHash(); if (tab === 'stats') loadStats(); });
+    b.addEventListener('click', function() { showTab(b.dataset.tab); setHash(); if (tab === 'stats') loadStats(); if (tab === 'audit') loadAudit(true); });
   });
   parseHash(); showTab(tab);
 
@@ -623,6 +639,34 @@
       ['Webhooks', num(c.webhooksOK) + ' <span class="dim">delivered</span> / ' + num(c.webhooksFailed) + ' <span class="dim">failed</span>']
     ]);
   }
+  // Audit tab: the server's event log, newest first, 200 at a time.
+  var auditRows = [], auditTimer = null;
+  function loadAudit(reset) {
+    var q = $('audit-q').value.trim();
+    var before = reset || !auditRows.length ? '' : auditRows[auditRows.length - 1].id;
+    fetch('/admin/audit?q=' + encodeURIComponent(q) + (before ? '&before=' + before : ''), { credentials: 'same-origin' })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(d) {
+        if (!d) return;
+        auditRows = reset ? d.events : auditRows.concat(d.events);
+        $('audit-note').textContent = 'Kept ' + d.keepDays + ' days. Times are the server clock.';
+        $('audit-more').hidden = d.events.length < 200;
+        $('audit-list').innerHTML = table(['Time', 'Event', 'Details'], auditRows.map(function(e) {
+          var bad = /fail|denied|rejected|violation|timeout|refused/.test(e.event);
+          var details = Object.keys(e.data || {}).map(function(k) {
+            var v = e.data[k];
+            return '<span class="dim">' + esc(k) + '=</span>' + esc(typeof v === 'object' ? JSON.stringify(v) : String(v));
+          }).join(' ');
+          return [esc(e.ts.replace('T', ' ')), bad ? '<span class="err">' + esc(e.event) + '</span>' : esc(e.event), details];
+        }), q ? 'No events match.' : 'No events yet.');
+      })
+      .catch(function(e) { toast(e.message, 'error'); });
+  }
+  $('audit-q').addEventListener('input', function() { clearTimeout(auditTimer); auditTimer = setTimeout(function() { loadAudit(true); }, 300); });
+  $('audit-refresh').addEventListener('click', function() { loadAudit(true); });
+  $('audit-more').addEventListener('click', function() { loadAudit(false); });
+  if (tab === 'audit') loadAudit(true);
+
   // Hover tooltip for the chart's bars (each column is the hit area).
   var tip = $('chart-tip');
   document.addEventListener('mousemove', function(e) {
