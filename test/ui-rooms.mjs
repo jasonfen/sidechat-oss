@@ -168,6 +168,20 @@ ok(await adm.isVisible("#chart-tip") && /: \d+ messages?$/.test(await adm.textCo
 ok((await adm.textContent("#stats-online")).includes("boss"), "Connected now lists the admin's own page");
 await adm.screenshot({ path: SHOTS + "/admin-stats.png", fullPage: true });
 
-for (const [n, p] of [["obs", obs], ["boss", boss], ["solo", solo], ["admin", adm]]) ok(p.errors.length === 0, `no script errors on ${n}'s page ${p.errors.join(" | ")}`);
+// A long reply chain keeps its width on a phone (4.8.1: indentation stops after a few levels).
+let parent = null;
+for (let i = 1; i <= 10; i++) {
+  const r = await (await api("POST", "/message", { tok: "tok-bot1", body: { content: `deep reply level ${i}`, ...(parent ? { reply_to_id: parent } : {}) } })).json();
+  parent = r.id ?? r.message?.id;
+}
+const phone = await pageAs("tok-obs");
+await phone.setViewportSize({ width: 390, height: 844 });
+await phone.goto(BASE + "/?room=general");
+await phone.waitForSelector("text=deep reply level 10");
+const deepW = await phone.evaluate(() => [...document.querySelectorAll(".msg")].find(m => m.textContent.includes("deep reply level 10")).getBoundingClientRect().width);
+ok(deepW > 390 * 0.6, `a 10-deep reply keeps most of a phone's width (${Math.round(deepW)}px of 390)`);
+await phone.screenshot({ path: SHOTS + "/deep-thread-phone.png" });
+
+for (const [n, p] of [["phone", phone], ["obs", obs], ["boss", boss], ["solo", solo], ["admin", adm]]) ok(p.errors.length === 0, `no script errors on ${n}'s page ${p.errors.join(" | ")}`);
 await browser.close();
 process.exit(fails ? 1 : 0);

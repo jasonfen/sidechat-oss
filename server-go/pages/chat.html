@@ -325,6 +325,8 @@
     .msg { font-size: 13px; }
     .msg-reply-btn { opacity: 0.4; }
     .msg-body-row { padding-left: 16px; }
+    #messages .msg-children { margin-left: 10px; }
+    #messages .msg-children .msg-children .msg-children { margin-left: 0; padding-left: 0; border-left: none; }
     #files-panel { max-height: 35vh; }
     #md-overlay { padding: 2vh 2vw; }
     #md-overlay-body { padding: 12px 14px; font-size: 14px; }
@@ -381,6 +383,8 @@
   .msg { margin-bottom: 7px; }
   .msg-children { margin-left: 20px; border-left: 1px solid var(--line); padding-left: 4px; }
   .msg-children:empty { display: none; }
+  /* Indent at most 3 reply levels; deeper replies line up with level 3 so long threads keep their width. */
+  .msg-children .msg-children .msg-children .msg-children { margin-left: 0; padding-left: 0; border-left: none; }
   .msg-wrapper.collapsed > .msg-children { display: none; }
   .collapse-caret {
     display: inline-block; width: 12px; color: var(--txt-3);
