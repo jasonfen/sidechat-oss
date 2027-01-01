@@ -217,7 +217,7 @@ func (m *tuiModel) filesBody(rw, bodyH int) []string {
 	}
 	r := m.curRoom()
 	out := []string{stTitle.Render("Files in " + cleanText(r.Label))}
-	hint := []string{"", stDim.Render("Send a file here from your computer: " + scpExample(r) + "  (/scp for more)")}
+	hint := append([]string{""}, wrapIndent(stDim.Render("Send a file here from your computer: "+scpExample(r)+"  (/scp for more)"), rw-1)...)
 	if len(f.list) == 0 {
 		return append(append(out, stDim.Render("No files in this room yet.")), hint...)
 	}

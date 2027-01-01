@@ -1318,7 +1318,7 @@ func (m *tuiModel) View() tea.View {
 		}
 		body = nil
 		for _, l := range page { // wrap, so narrow terminals see it all
-			body = append(body, strings.Split(ansi.Wrap(l, rw-1, ""), "\n")...)
+			body = append(body, wrapIndent(l, rw-1)...)
 		}
 		if len(body) > bodyH {
 			body = body[:bodyH]
@@ -1431,4 +1431,19 @@ func (m *tuiModel) View() tea.View {
 		v.Images = []tea.Image{{Image: m.files.img, Key: m.files.imgID, X: x, Y: 2, Width: rw, Height: bodyH - 1}}
 	}
 	return v
+}
+
+// wrapIndent wraps l to width w, starting each continuation line under the
+// first line's text rather than at the left edge.
+func wrapIndent(l string, w int) []string {
+	plain := ansi.Strip(l)
+	n := len(plain) - len(strings.TrimLeft(plain, " "))
+	if n == 0 || n >= w-10 {
+		return strings.Split(ansi.Wrap(l, w, ""), "\n")
+	}
+	lines := strings.Split(ansi.Wrap(strings.TrimLeft(l, " "), w-n, ""), "\n")
+	for i := range lines {
+		lines[i] = strings.Repeat(" ", n) + lines[i]
+	}
+	return lines
 }

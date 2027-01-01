@@ -365,3 +365,34 @@ func TestScpHelp(t *testing.T) {
 		t.Errorf("any key should close /scp without typing (info=%v input=%q)", m.info != nil, m.input.Value())
 	}
 }
+
+// 5.4.4: on a narrow screen /scp's wrapped lines stay under their indent.
+func TestScpHelpNarrow(t *testing.T) {
+	m := tuiForKeys(t)
+	m.w, m.h = 50, 30
+	m.input.SetValue("/scp")
+	m.send()
+	in, seen := false, 0
+	for _, l := range strings.Split(ansi.Strip(m.View().Content), "\n") {
+		switch {
+		case strings.HasPrefix(l, "Sending files with scp"):
+			in = true
+		case strings.HasPrefix(l, "Any key closes"):
+			in = false
+		case in && strings.TrimSpace(l) != "":
+			seen++
+			if !strings.HasPrefix(l, "  ") {
+				t.Fatalf("a wrapped line starts at the left edge: %q", l)
+			}
+		}
+	}
+	if seen < 8 {
+		t.Fatalf("expected the /scp page to wrap at 50 columns, saw %d lines", seen)
+	}
+	got := wrapIndent("  one two three four five six", 14)
+	for _, l := range got {
+		if !strings.HasPrefix(l, "  ") {
+			t.Fatalf("wrapIndent lost the indent: %q", got)
+		}
+	}
+}
