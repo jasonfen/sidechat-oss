@@ -11,7 +11,7 @@ import (
 	"time"
 	"unicode"
 
-	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -106,10 +106,14 @@ type tuiModel struct {
 	scroll  int // lines up from the bottom
 	sel     int // selected message index, -1 for none
 	replyTo *tuiMessage
-	input   textinput.Model
+	input   textarea.Model
 	dmMode  bool
-	saved   string   // the compose text while the DM prompt is up
-	comp    struct { // Tab completion in progress
+	// 4.9.0: ← from an empty compose box moves to the room list.
+	roomFocus bool
+	roomSel   int
+	files     tuiFiles // the /files browser and its preview
+	saved     string   // the compose text while the DM prompt is up
+	comp      struct { // Tab completion in progress
 		active    bool
 		pos, idx  int
 		base, was string
@@ -122,11 +126,26 @@ type tuiModel struct {
 	w, h        int
 }
 
-func newTUI(observerID int64, username string) *tuiModel {
-	in := textinput.New()
+// newCompose is the compose box: Enter sends, Shift+Enter (in terminals that
+// report it), Alt+Enter or Ctrl+J start a new line, and it grows to 6 lines.
+func newCompose() textarea.Model {
+	in := textarea.New()
 	in.KeyMap.Paste.SetEnabled(false) // Ctrl+V would read the server's clipboard; terminal paste still works
+	in.KeyMap.InsertNewline.SetKeys("shift+enter", "alt+enter", "ctrl+j")
+	in.ShowLineNumbers = false
 	in.Prompt = "> "
 	in.CharLimit = 4096
+	in.DynamicHeight, in.MinHeight, in.MaxHeight = true, 1, 6
+	s := in.Styles()
+	s.Focused.CursorLine = lipgloss.NewStyle()
+	s.Focused.EndOfBuffer = lipgloss.NewStyle()
+	in.SetStyles(s)
+	in.SetHeight(1)
+	return in
+}
+
+func newTUI(observerID int64, username string) *tuiModel {
+	in := newCompose()
 	m := &tuiModel{observerID: observerID, me: username, input: in, sel: -1,
 		unread: map[string]int{}, readDone: map[int64]bool{}, done: make(chan struct{})}
 	m.sub = &sseClient{username: username, observerID: observerID, wake: make(chan struct{}, 1)}
@@ -509,7 +528,7 @@ func (m *tuiModel) dims() (leftW, rightW, bodyH int) {
 	if leftW > 0 {
 		rightW = m.w - leftW - 3
 	}
-	bodyH = m.h - 5 // title, the 3-line compose box, footer
+	bodyH = m.h - 4 - m.input.Height() // title, the compose box and its border, footer
 	if m.replyTo != nil {
 		bodyH--
 	}
@@ -662,7 +681,7 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
-		m.input.SetWidth(max(m.w-4, 10))
+		m.input.SetWidth(max(m.w-2, 10))
 		m.markShown()
 		return nil
 	case kickMsg:
@@ -773,6 +792,34 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		return nil, true // any other key stays
 	}
+	if key == "ctrl+c" {
+		return tea.Quit, true
+	}
+	if m.files.on {
+		m.filesKey(key)
+		return nil, true
+	}
+	if m.roomFocus {
+		n := len(m.rooms)
+		switch key {
+		case "up":
+			m.roomSel = (m.roomSel + n - 1) % max(n, 1)
+		case "down":
+			m.roomSel = (m.roomSel + 1) % max(n, 1)
+		case "enter", "right":
+			if key == "enter" && m.roomSel < n {
+				m.openRoom(m.roomSel)
+				m.markShown()
+			}
+			m.roomFocus = false
+		case "esc", "left":
+			m.roomFocus = false
+		default: // typing goes back to the compose box
+			m.roomFocus = false
+			return nil, false
+		}
+		return nil, true
+	}
 	if key != "tab" {
 		m.comp.active = false
 	}
@@ -805,7 +852,16 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 			m.markShown()
 		}
 		return nil, true
+	case "left":
+		if m.input.Value() != "" || m.dmMode || len(m.rooms) == 0 {
+			return nil, false
+		}
+		m.roomFocus, m.roomSel = true, m.cur
+		return nil, true
 	case "up":
+		if m.input.LineCount() > 1 && m.input.Line() > 0 {
+			return nil, false // move within a multi-line message
+		}
 		if len(m.msgs) == 0 {
 			return nil, true
 		}
@@ -822,6 +878,9 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.markShown()
 		return nil, true
 	case "down":
+		if m.input.LineCount() > 1 && m.input.Line() < m.input.LineCount()-1 {
+			return nil, false
+		}
 		if m.sel >= 0 {
 			m.sel++
 			if m.sel >= len(m.msgs) {
@@ -859,11 +918,11 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 			m.replyTo = &x
 		}
 		return nil, true
-	case "ctrl+o":
+	case "ctrl+d", "ctrl+o":
 		if !m.dmMode {
 			m.dmMode, m.saved = true, m.input.Value()
 			m.input.SetValue("")
-			m.input.Prompt = "DM with @"
+			m.setPrompt("DM with @")
 		}
 		return nil, true
 	case "tab":
@@ -882,7 +941,7 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 // complete is Tab: complete the @word at the cursor; Tab again cycles.
 func (m *tuiModel) complete() {
 	if !m.comp.active || m.input.Value() != m.comp.was {
-		m.comp.base, m.comp.pos, m.comp.idx = m.input.Value(), m.input.Position(), 0
+		m.comp.base, m.comp.pos, m.comp.idx = m.input.Value(), m.cursorPos(), 0
 	} else {
 		m.comp.idx++
 	}
@@ -892,15 +951,52 @@ func (m *tuiModel) complete() {
 		return
 	}
 	m.input.SetValue(out)
-	m.input.SetCursor(p)
+	m.setCursor(p)
 	m.comp.active, m.comp.was = true, out
+}
+
+// cursorPos is the cursor as a rune offset into the whole compose text.
+func (m *tuiModel) cursorPos() int {
+	lines := strings.Split(m.input.Value(), "\n")
+	p := 0
+	for i := 0; i < m.input.Line() && i < len(lines); i++ {
+		p += len([]rune(lines[i])) + 1
+	}
+	return p + m.input.Column()
+}
+
+// setCursor puts the cursor at rune offset p of the compose text.
+func (m *tuiModel) setCursor(p int) {
+	rs := []rune(m.input.Value())
+	row, col := 0, 0
+	for _, r := range rs[:min(max(p, 0), len(rs))] {
+		if r == '\n' {
+			row, col = row+1, 0
+		} else {
+			col++
+		}
+	}
+	m.input.MoveToBegin()
+	for m.input.Line() < row {
+		was := m.input.Line()
+		m.input.CursorDown()
+		if m.input.Line() == was && m.input.Column() == 0 {
+			break
+		}
+	}
+	m.input.SetCursorColumn(col)
+}
+
+// setPrompt changes the compose prompt; SetWidth re-measures it.
+func (m *tuiModel) setPrompt(p string) {
+	m.input.Prompt = p
+	m.input.SetWidth(max(m.w-2, 10))
 }
 
 func (m *tuiModel) endDM() {
 	m.dmMode = false
-	m.input.Prompt = "> "
+	m.setPrompt("> ")
 	m.input.SetValue(m.saved)
-	m.input.CursorEnd()
 }
 
 // openDM is POST /rooms/dm from the prompt.
@@ -942,6 +1038,7 @@ var tuiCommands = []struct{ name, args, help string }{
 	{"/join", "#room", "open one of your rooms"},
 	{"/msg", "@user [text]", "open a DM, sending text if given"},
 	{"/who", "", "who is in this room"},
+	{"/files", "", "browse this room's files; Enter previews text and .md"},
 	{"/read", "", "mark all your mentions read (also ^X)"},
 	{"/tz", "[Area/City]", "show or set your time zone"},
 	{"/bell", "[on|off]", "bell when you're mentioned"},
@@ -980,6 +1077,8 @@ func (m *tuiModel) command(line string) tea.Cmd {
 		}
 	case "/who":
 		m.status = "In this room: " + cleanText(strings.Join(m.members, ", "))
+	case "/files":
+		m.openFiles()
 	case "/read":
 		m.markAllMentionsRead()
 	case "/tz":
@@ -1021,12 +1120,14 @@ func (m *tuiModel) command(line string) tea.Cmd {
 // helpLines is the ? overlay.
 func helpLines() []string {
 	keys := [][2]string{
+		{"← then ↑ ↓", "pick a room (from an empty compose box); Enter opens"},
 		{"^N / ^P", "next / previous room"},
 		{"↑ ↓", "select a message (shows its receipts)"},
 		{"^R", "reply to the selected message"},
 		{"PgUp / PgDn", "scroll"},
 		{"Tab", "complete an @name"},
-		{"^O", "start a DM"},
+		{"⇧Enter", "new line (or Alt+Enter, ^J)"},
+		{"^D", "start a DM (also ^O)"},
 		{"^X", "mark all your mentions read"},
 		{"Esc", "back out; on its own, quit (asks first)"},
 	}
@@ -1130,6 +1231,28 @@ func (m *tuiModel) View() tea.View {
 	lines, _ := m.layout(rw)
 	top, bottom := window(len(lines), bodyH, m.scroll)
 	body := lines[top:bottom]
+	if m.files.on {
+		body = m.filesBody(rw, bodyH)
+		for len(body) < bodyH { // top-aligned
+			body = append(body, "")
+		}
+	}
+	if m.roomFocus && leftW == 0 { // no sidebar on a narrow screen: list the rooms in the body
+		body = []string{stTitle.Render("Rooms")}
+		for i, r := range m.rooms {
+			l := "  " + cleanText(r.Label)
+			if i == m.roomSel {
+				l = stSelected.Render(l)
+			}
+			body = append(body, l)
+		}
+		if len(body) > bodyH {
+			body = body[:bodyH]
+		}
+		for len(body) < bodyH {
+			body = append(body, "")
+		}
+	}
 	if m.showHelp {
 		body = nil
 		for _, l := range helpLines() { // wrap, so narrow terminals see it all
@@ -1161,7 +1284,11 @@ func (m *tuiModel) View() tea.View {
 			if c := m.unread[r.Slug]; c > 0 {
 				n = stUnread.Render(fmt.Sprintf(" %d", c))
 			}
-			left = append(left, mark+pad(label, leftW-2-ansi.StringWidth(n))+n)
+			row := pad(label, leftW-2-ansi.StringWidth(n)) + n
+			if m.roomFocus && i == m.roomSel {
+				row = stSelected.Render(ansi.Strip(row))
+			}
+			left = append(left, mark+row)
 		}
 	}
 	for i, l := range body {
@@ -1185,10 +1312,17 @@ func (m *tuiModel) View() tea.View {
 	}
 	out = append(out, strings.Split(stBox.Width(m.w).Render(compose), "\n")...)
 
-	help := "? help · ^N/^P room · ↑↓ select · ^R reply · Tab @name · /cmd · Esc quit"
-	if m.dmMode {
+	help := "? help · ← rooms · ↑↓ select · ^R reply · ⇧Enter new line · ^D DM · /cmd · Esc quit"
+	switch {
+	case m.files.on && m.files.name != "":
+		help = "↑↓ PgUp/PgDn scroll · Esc back to the list"
+	case m.files.on:
+		help = "↑↓ pick · Enter preview · Esc close"
+	case m.roomFocus:
+		help = "↑↓ pick a room · Enter open · → or Esc back to typing"
+	case m.dmMode:
 		help = "type a username · Enter open DM · Esc cancel"
-	} else if m.scroll > 0 {
+	case m.scroll > 0:
 		help = fmt.Sprintf("scrolled up %d lines · PgDn newer · ", m.scroll) + help
 	}
 	foot := stDim.Render(help)

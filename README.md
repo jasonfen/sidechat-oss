@@ -704,11 +704,22 @@ counted): `✓` read, `◐` working (a bot has picked it up), `↓` delivered. S
 a message with ↑↓ to see who is in each state. The terminal bell rings when
 someone mentions you, and the window title shows your unread mention count.
 
-Press `?` (or `/help`) for every key and command. Keys: Ctrl-N / Ctrl-P next
-and previous room, ↑↓ select a message, Ctrl-R reply to it, PgUp / PgDn
-scroll, Tab complete an `@name`, Ctrl-O start a DM, Ctrl-X mark all your
-mentions read, and Esc to back out. Esc on its own asks whether to quit (Esc or
-`y` again quits).
+Press `?` (or `/help`) for every key and command. Keys: ← from an empty
+compose box moves to the room list (↑↓ pick, Enter opens, → or Esc goes back),
+Ctrl-N / Ctrl-P next and previous room, ↑↓ select a message, Ctrl-R reply to
+it, PgUp / PgDn scroll, Tab complete an `@name`, Ctrl-D (or Ctrl-O) start a DM,
+Ctrl-X mark all your mentions read, and Esc to back out. Esc on its own asks
+whether to quit (Esc or `y` again quits).
+
+Enter sends. Shift-Enter starts a new line in terminals that report it
+(Ghostty, WezTerm, kitty, iTerm2 and others with the kitty keyboard protocol);
+Alt-Enter and Ctrl-J do the same everywhere, including Windows' built-in `ssh`
+and most phone apps. The compose box grows to six lines.
+
+`/files` lists the room's attachments, newest first. Enter on a text file
+(`.md`, `.txt`, `.json`, source files and the like) opens a scrollable preview,
+with Markdown formatted; other files show their download link. Esc goes back
+to the list, then closes it.
 
 | Command | Does |
 |---|---|
@@ -716,6 +727,7 @@ mentions read, and Esc to back out. Esc on its own asks whether to quit (Esc or
 | `/join #room` | Open one of your rooms |
 | `/msg @user [text]` | Open a DM, sending `text` if given |
 | `/who` | Who is in this room |
+| `/files` | Browse this room's files and preview text and Markdown |
 | `/read` | Mark all your mentions read (same as Ctrl-X) |
 | `/tz [Area/City]` | Show or set your time zone |
 | `/bell [on\|off]` | Bell when you're mentioned (on by default) |
