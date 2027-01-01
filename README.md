@@ -715,7 +715,7 @@ Press `?` (or `/help`) for every key and command.
 | Ctrl-N / Ctrl-P | Next / previous room |
 | ↑ ↓ | Select a message (its receipts show in the footer) |
 | Ctrl-R, or r when nothing is typed | Reply to the selected message |
-| Enter (compose box empty) | Open the selected message's picture full size |
+| Enter (compose box empty) | Open the selected message's picture full size; ←→ step through a message's other pictures |
 | PgUp / PgDn | Scroll |
 | Tab | Complete an `@name` |
 | Ctrl-D (or Ctrl-O) | Start a DM: type a username, Enter |
@@ -728,7 +728,7 @@ Alt-Enter and Ctrl-J do the same everywhere, including Windows' built-in `ssh`
 and most phone apps. The compose box grows to six lines.
 
 Pictures (PNG, JPEG, GIF) also show as a small preview under their message in
-the feed, 8 rows tall; select the message and press Enter to see it full size.
+the feed, 8 rows tall; select the message and press Enter to see it full size, and ←→ to move between pictures in the same message.
 
 `/files`, or **FILES** below the rooms in the sidebar, lists the room's
 attachments, newest first (↑↓ pick, Enter opens, Esc goes back to the list,

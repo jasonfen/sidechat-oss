@@ -1176,7 +1176,7 @@ func helpLines() []string {
 		{"^N / ^P", "next / previous room"},
 		{"↑ ↓", "select a message (shows its receipts)"},
 		{"^R (or r)", "reply to the selected message (r when nothing is typed)"},
-		{"Enter", "on a selected message with a picture: open it full size"},
+		{"Enter", "on a selected message with a picture: open it full size (←→ for its other pictures)"},
 		{"PgUp / PgDn", "scroll"},
 		{"Tab", "complete an @name"},
 		{"⇧Enter", "new line (or Alt+Enter, ^J)"},
@@ -1384,6 +1384,8 @@ func (m *tuiModel) View() tea.View {
 
 	help := "? help · ← rooms · ↑↓ select · r reply · ⇧Enter new line · ^D DM · /cmd · Esc quit"
 	switch {
+	case m.files.on && m.files.img != nil && len(m.files.pics) > 1:
+		help = "←→ other pictures · Esc back to the chat"
 	case m.files.on && m.files.img != nil && m.files.direct:
 		help = "Esc back to the chat"
 	case m.files.on && m.files.img != nil:

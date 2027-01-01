@@ -396,3 +396,41 @@ func TestScpHelpNarrow(t *testing.T) {
 		}
 	}
 }
+
+// 5.4.6: Enter on a message with two pictures opens the first; → and ← step
+// between them, and ← on the first goes back to the chat.
+func TestFeedTwoPictures(t *testing.T) {
+	m := tuiForKeys(t)
+	cfg.FilesDir = t.TempDir()
+	var png bytes.Buffer
+	pngenc.Encode(&png, image.NewRGBA(image.Rect(0, 0, 80, 40)))
+	os.WriteFile(cfg.FilesDir+"/a.png", png.Bytes(), 0o600)
+	os.WriteFile(cfg.FilesDir+"/b.png", png.Bytes(), 0o600)
+	now := nowISO()
+	mustExec("INSERT INTO messages (id, timestamp, sender, content, room_id) VALUES (970, ?, 'bot1', 'two shots', 1)", now)
+	mustExec(`INSERT INTO files (id, filename, stored_name, size, mime_type, uploader, message_id, uploaded_at) VALUES
+		('f-a', 'a.png', 'a.png', ?, 'image/png', 'bot1', 970, ?), ('f-b', 'b.png', 'b.png', ?, 'image/png', 'bot1', 970, ?)`, png.Len(), now, png.Len(), now)
+	m.openRoom(m.cur)
+	for i, msg := range m.msgs {
+		if msg.ID == 970 {
+			m.sel = i
+		}
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.files.imgID != "f-a" || !strings.Contains(ansi.Strip(m.View().Content), "picture 1 of 2") {
+		t.Fatalf("Enter should open the first of two pictures: %q", m.files.imgID)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.files.imgID != "f-b" || !strings.Contains(ansi.Strip(m.View().Content), "picture 2 of 2") {
+		t.Fatalf("→ should show the second picture: %q", m.files.imgID)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if m.files.imgID != "f-b" {
+		t.Fatalf("→ on the last picture should stay: %q", m.files.imgID)
+	}
+	m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	if m.files.on {
+		t.Fatal("← on the first picture should go back to the chat")
+	}
+}

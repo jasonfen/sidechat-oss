@@ -33,12 +33,14 @@ type tuiFiles struct {
 	on     bool
 	list   []tuiFileRow
 	sel    int
-	name   string      // the previewed file, "" in the list
-	lines  []string    // its rendered lines
-	scroll int         // first preview line shown
-	img    image.Image // 5.1.0: a previewed picture, drawn by Bubble Tea
-	imgID  string      // its file id, so the terminal gets the picture once
-	direct bool        // opened from the feed: Esc goes straight back to it
+	name   string       // the previewed file, "" in the list
+	lines  []string     // its rendered lines
+	scroll int          // first preview line shown
+	img    image.Image  // 5.1.0: a previewed picture, drawn by Bubble Tea
+	imgID  string       // its file id, so the terminal gets the picture once
+	direct bool         // opened from the feed: Esc goes straight back to it
+	pics   []tuiFileRow // 5.4.6: every picture of the message opened from the feed
+	pic    int          // the one shown; ←/→ step through them
 }
 
 // maxPreviewPixels caps a picture's decoded size (4 bytes a pixel): a 4K
@@ -104,6 +106,16 @@ func (m *tuiModel) filesKey(key string) {
 	_, rw, bodyH := m.dims()
 	if f.name != "" { // previewing
 		last := max(len(f.lines)-bodyH, 0)
+		if (key == "right" || key == "left") && len(f.pics) > 1 {
+			if i := f.pic + map[string]int{"right": 1, "left": -1}[key]; i >= 0 && i < len(f.pics) {
+				f.pic = i
+				m.previewPicture(f.pics[i])
+				return
+			}
+			if key == "right" {
+				return
+			}
+		}
 		switch key {
 		case "esc", "left", "q":
 			if f.direct {
@@ -208,7 +220,11 @@ func (m *tuiModel) filesBody(rw, bodyH int) []string {
 	f := m.files
 	if f.img != nil {
 		b := f.img.Bounds()
-		return []string{stTitle.Render(cleanText(f.name)) + stDim.Render(fmt.Sprintf("  %d×%d", b.Dx(), b.Dy()))}
+		head := stTitle.Render(cleanText(f.name)) + stDim.Render(fmt.Sprintf("  %d×%d", b.Dx(), b.Dy()))
+		if len(f.pics) > 1 {
+			head += stDim.Render(fmt.Sprintf("  picture %d of %d", f.pic+1, len(f.pics)))
+		}
+		return []string{head}
 	}
 	if f.name != "" {
 		head := stTitle.Render(cleanText(f.name)) + stDim.Render(fmt.Sprintf("  lines %d-%d of %d", f.scroll+1, min(f.scroll+bodyH-1, len(f.lines)), len(f.lines)))
@@ -342,20 +358,24 @@ func thumbCols(img image.Image, room int) int {
 	return max(min(thumbRows*2*b.Dx()/max(b.Dy(), 1), 40, room), 1)
 }
 
-// openPicture shows msg's first picture full size, over the /files list.
+// openPicture shows msg's first picture full size, over the /files list;
+// ←/→ then step through the message's other pictures.
 func (m *tuiModel) openPicture(msg tuiMessage) {
+	var pics []tuiFileRow
 	for _, f := range msg.Files {
-		row := tuiFileRow{ID: f.ID, Name: f.Filename, Mime: f.Mime, Size: f.Size}
-		if f.ID != "" && isImage(row) {
-			m.openFiles()
-			if m.files.on {
-				m.previewPicture(row)
-				m.files.direct = true
-				if m.files.img == nil { // couldn't open it: stay in the chat
-					m.files = tuiFiles{}
-				}
-			}
-			return
+		if row := (tuiFileRow{ID: f.ID, Name: f.Filename, Mime: f.Mime, Size: f.Size}); f.ID != "" && isImage(row) {
+			pics = append(pics, row)
+		}
+	}
+	if len(pics) == 0 {
+		return
+	}
+	m.openFiles()
+	if m.files.on {
+		m.previewPicture(pics[0])
+		m.files.direct, m.files.pics = true, pics
+		if m.files.img == nil { // couldn't open it: stay in the chat
+			m.files = tuiFiles{}
 		}
 	}
 }
