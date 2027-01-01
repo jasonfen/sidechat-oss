@@ -151,11 +151,38 @@ func TestSplitRoles(t *testing.T) {
 	start("backend2", backendEnv...)
 	waitHealth(bPort)
 	time.Sleep(2500 * time.Millisecond) // the relay reconnects every 2 s
-	key("\x15after the restart\r") // ^U clears the kept draft
+	key("\x15after the restart\r")      // ^U clears the kept draft
 	waitFor("posting after the backend restart failed", posted("alice", "after the restart"))
 	bobSays("welcome back")
 	waitFor("events stopped after the backend restart", func() bool { return strings.Contains(out.String(), "welcome back") })
 	if n := len(mustRows("SELECT id FROM messages WHERE content = 'sent while down'")); n != 0 {
 		t.Fatal("a post made while the backend was down should not be stored")
+	}
+}
+
+// Kicks for one User or key reach a split frontend; the restart's kick-all
+// stays in the process that is restarting.
+func TestRelayKicks(t *testing.T) {
+	roomsTestDB(t)
+	sc := &sseClient{username: "(frontend)", relay: true, wake: make(chan struct{}, 1)}
+	sseMu.Lock()
+	sseClients[sc] = true
+	sseMu.Unlock()
+	defer func() { sseMu.Lock(); delete(sseClients, sc); sseMu.Unlock() }()
+	sshKick(7, "", "your account was revoked")
+	sshKick(0, "SHA256:x", "this SSH key was removed from your account")
+	sshKick(0, "", "SideChat is restarting")
+	broadcastEvent("message", obj("id", 1), 1)
+	got := sc.take()
+	if len(got) != 3 {
+		t.Fatalf("relayed %d events, want 3: %v", len(got), got)
+	}
+	for i, want := range []string{`"observer_id":7`, `"fp":"SHA256:x"`, `"kind":"room"`} {
+		if !strings.Contains(got[i].data, want) {
+			t.Errorf("event %d = %s, want %s", i, got[i].data, want)
+		}
+	}
+	if sseClientCount() != 0 {
+		t.Error("a frontend's relay stream shouldn't count as a web client")
 	}
 }
