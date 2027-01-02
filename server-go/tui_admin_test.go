@@ -1,0 +1,227 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+)
+
+// 5.5.0: the admin page's tabs on the SSH screen.
+
+func adminTUI(t *testing.T) *tuiModel {
+	t.Helper()
+	m := tuiForKeys(t)
+	mustExec("UPDATE observers SET role = 'admin' WHERE id = 1")
+	mustExec("INSERT INTO clients (name, public_key, fingerprint, status, registered_at) VALUES ('newbot', 'k9', 'SHA256:ab/cd+e', 'pending', ?)", nowISO())
+	m.refreshUser()
+	return m
+}
+
+func screen(m *tuiModel) string { return ansi.Strip(m.View().Content) }
+
+func press(m *tuiModel, codes ...rune) {
+	for _, c := range codes {
+		m.Update(tea.KeyPressMsg{Code: c})
+	}
+}
+
+// pickItem moves the admin list's cursor to the item with this label.
+func pickItem(t *testing.T, m *tuiModel, label string) {
+	t.Helper()
+	m.admin.detail = false
+	for range m.adminItems() {
+		press(m, tea.KeyUp)
+	}
+	for range m.adminItems() {
+		if it, _ := m.adminPicked(); it.label == label {
+			return
+		}
+		press(m, tea.KeyDown)
+	}
+	t.Fatalf("no %q in the list:\n%s", label, screen(m))
+}
+
+func auditHas(event, part string) bool {
+	auditDrain()
+	for _, r := range mustRows("SELECT data FROM audit_log WHERE event = ?", event) {
+		if strings.Contains(r.Str("data"), part) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestAdminCall(t *testing.T) {
+	m := adminTUI(t)
+	status := func(name string) string {
+		return mustRow("SELECT status FROM clients WHERE name = ?", name).Str("status")
+	}
+	path := "/admin/clients/" + url.PathEscape("SHA256:ab/cd+e") + "/approve"
+	if code, _ := adminCall(Principal{Username: "alice"}, 1, "100.64.0.1", "POST", path, nil); code != 403 || status("newbot") != "pending" {
+		t.Fatalf("non-admin: %d, bot is %s", code, status("newbot"))
+	}
+	p := m.principal()
+	if code, out := adminCall(p, 1, "100.64.0.1", "POST", path, nil); code != 200 || status("newbot") != "active" {
+		t.Fatalf("approve: %d %s, bot is %s", code, out, status("newbot"))
+	}
+	if !auditHas("client.approved", `"admin_session_id":"ssh:alice"`) {
+		t.Error("the approval isn't in the audit log as ssh:alice")
+	}
+	for _, path := range []string{"/admin/superuser", "/watch/logout"} {
+		if code, _ := adminCall(p, 1, "ip", "POST", path, nil); code != 404 {
+			t.Errorf("%s through adminCall: %d, want 404", path, code)
+		}
+	}
+	if code, out := adminCall(p, 1, "ip", "POST", "/admin/observers", nil); code != 400 {
+		t.Errorf("bodyless create: %d %s", code, out)
+	}
+}
+
+func TestInternalCallAdmin(t *testing.T) {
+	adminTUI(t)
+	old := cfg
+	t.Cleanup(func() { cfg = old })
+	cfg.Role, cfg.InternalToken = roleBackend, strings.Repeat("x", 32)
+	call := func(observer int) (int, string) {
+		r := httptest.NewRequest(http.MethodPost, "/internal/call", strings.NewReader(jsonString(
+			obj("op", "admin", "observer_id", observer, "ip", "100.64.0.1", "method", "GET", "path", "/admin/rooms"))))
+		r.Header.Set("Authorization", "Bearer "+cfg.InternalToken)
+		w := httptest.NewRecorder()
+		handleInternalCall(w, r)
+		return w.Code, w.Body.String()
+	}
+	if code, _ := call(2); code != 403 {
+		t.Errorf("non-admin: %d", code)
+	}
+	if code, body := call(1); code != 200 || !strings.Contains(body, `"rooms"`) {
+		t.Errorf("admin: %d %s", code, body)
+	}
+}
+
+func TestAdminGate(t *testing.T) {
+	m := tuiForKeys(t)
+	if strings.Contains(screen(m), "ADMIN") {
+		t.Fatal("a non-admin sees ADMIN")
+	}
+	press(m, tea.KeyLeft)
+	for range len(m.rooms) + 3 {
+		press(m, tea.KeyDown)
+		if m.roomSel > len(m.rooms) {
+			t.Fatal("a non-admin's cursor went past Files")
+		}
+	}
+	press(m, tea.KeyEscape)
+	typeText(m, "/admin")
+	press(m, tea.KeyEnter)
+	if m.admin.on || !strings.Contains(m.status, "Only admins") {
+		t.Fatalf("non-admin /admin: on=%v status=%q", m.admin.on, m.status)
+	}
+
+	mustExec("UPDATE observers SET role = 'admin' WHERE id = 1")
+	typeText(m, "/admin")
+	press(m, tea.KeyEnter)
+	if !m.admin.on || !strings.Contains(screen(m), "Bots & Users") {
+		t.Fatalf("/admin didn't open the view (%q):\n%s", m.status, screen(m))
+	}
+	press(m, tea.KeyEscape)
+	if m.admin.on {
+		t.Fatal("Esc didn't close the view")
+	}
+	if !strings.Contains(screen(m), "ADMIN") {
+		t.Fatal("no ADMIN in an admin's sidebar")
+	}
+	press(m, tea.KeyLeft)
+	m.roomSel = len(m.rooms)
+	press(m, tea.KeyDown, tea.KeyEnter)
+	if !m.admin.on {
+		t.Fatal("the sidebar entry didn't open the view")
+	}
+	mustExec("UPDATE observers SET role = 'observer' WHERE id = 1")
+	typeText(m, "r")
+	if m.admin.on || m.isAdmin {
+		t.Fatalf("a demoted admin still has the view (%q)", m.status)
+	}
+}
+
+func TestAdminPeople(t *testing.T) {
+	m := adminTUI(t)
+	typeText(m, "/admin")
+	press(m, tea.KeyEnter)
+	pickItem(t, m, "newbot")
+	typeText(m, "a")
+	if s := mustRow("SELECT status FROM clients WHERE name = 'newbot'").Str("status"); s != "active" {
+		t.Fatalf("a: newbot is %s (%q)", s, m.status)
+	}
+	userStatus := func() string { return mustRow("SELECT status FROM observers WHERE username = 'reader'").Str("status") }
+	pickItem(t, m, "reader")
+	typeText(m, "xn")
+	if userStatus() != "active" {
+		t.Fatal("x then n revoked")
+	}
+	typeText(m, "xy")
+	if userStatus() != "revoked" {
+		t.Fatalf("x then y: %s (%q)", userStatus(), m.status)
+	}
+
+	typeText(m, "ncarol?")
+	if m.showHelp || m.admin.ask.Value() != "carol?" {
+		t.Fatalf("? in a prompt: help=%v field=%q", m.showHelp, m.admin.ask.Value())
+	}
+	press(m, tea.KeyBackspace, tea.KeyEnter)
+	m.Update(tea.PasteMsg{Content: "hunter2hunter2"})
+	if strings.Contains(screen(m), "hunter2") || m.input.Value() != "" {
+		t.Fatalf("the password shows, or went to the compose box %q:\n%s", m.input.Value(), screen(m))
+	}
+	press(m, tea.KeyEnter)
+	typeText(m, "hunter2hunter2")
+	press(m, tea.KeyEnter, tea.KeyEnter)
+	if mustRow("SELECT 1 FROM observers WHERE username = 'carol' AND can_post = 1") == nil {
+		t.Fatalf("no carol: %q", m.status)
+	}
+	if strings.Contains(screen(m), "hunter2") {
+		t.Fatal("the password is on screen after the form")
+	}
+}
+
+func TestAdminLayout(t *testing.T) {
+	m := adminTUI(t)
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	typeText(m, "/admin")
+	press(m, tea.KeyEnter)
+	if s := screen(m); !strings.Contains(s, "PENDING BOTS") || !strings.Contains(s, "Fingerprint") {
+		t.Fatalf("80 columns should show list and detail:\n%s", s)
+	}
+	m.Update(tea.WindowSizeMsg{Width: 60, Height: 24})
+	check := func() {
+		t.Helper()
+		lines := strings.Split(screen(m), "\n")
+		if len(lines) > 24 {
+			t.Errorf("%d lines on a 24-line screen", len(lines))
+		}
+		for _, l := range lines {
+			if ansi.StringWidth(l) > 60 {
+				t.Errorf("line wider than 60: %q", l)
+			}
+		}
+	}
+	check()
+	if strings.Contains(screen(m), "Fingerprint") {
+		t.Error("60 columns should show the list alone")
+	}
+	press(m, tea.KeyEnter)
+	if !strings.Contains(screen(m), "Fingerprint") {
+		t.Errorf("Enter should show the detail:\n%s", screen(m))
+	}
+	for i := 1; i <= len(adminTabs); i++ {
+		typeText(m, string(rune('0'+i)))
+		check()
+		if m.status != "" {
+			t.Errorf("tab %d: %q", i, m.status)
+		}
+	}
+}

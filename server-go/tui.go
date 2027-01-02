@@ -94,6 +94,10 @@ type tuiModel struct {
 	observerID int64
 	me         string
 	canPost    bool
+	isAdmin    bool
+	ip         string // the client's address, for the audit log
+	admin      tuiAdmin
+	confirm    *tuiConfirm // a y/n question in the footer
 	sub        *sseClient
 	done       chan struct{}
 
@@ -220,10 +224,17 @@ func (m *tuiModel) Init() tea.Cmd { return tea.Batch(m.input.Focus(), m.wait()) 
 
 // --- Loading ---
 
-// refreshUser re-reads can_post; false once the account isn't active.
+// tuiConfirm is a question answered by y (do runs) or anything else.
+type tuiConfirm struct {
+	text string
+	do   func()
+}
+
+// refreshUser re-reads can_post and the role; false once the account isn't active.
 func (m *tuiModel) refreshUser() bool {
-	o := mustRow("SELECT can_post FROM observers WHERE id = ? AND status = 'active'", m.observerID)
+	o := mustRow("SELECT can_post, role FROM observers WHERE id = ? AND status = 'active'", m.observerID)
 	m.canPost = o != nil && o.Int("can_post") == 1
+	m.isAdmin = o != nil && o.Str("role") == "admin"
 	return o != nil
 }
 
@@ -547,8 +558,12 @@ func (m *tuiModel) dims() (leftW, rightW, bodyH int) {
 	if leftW > 0 {
 		rightW = m.w - leftW - 3
 	}
-	bodyH = m.h - 4 - m.input.Height() // title, the compose box and its border, footer
-	if m.replyTo != nil {
+	input := m.input.Height()
+	if m.admin.on { // the admin view takes the sidebar's place
+		leftW, rightW, input = 0, m.w, 1
+	}
+	bodyH = m.h - 4 - input // title, the compose box and its border, footer
+	if m.replyTo != nil && !m.admin.on {
 		bodyH--
 	}
 	return leftW, max(rightW, 10), max(bodyH, 1)
@@ -644,7 +659,7 @@ func (m *tuiModel) shown() []tuiMessage {
 // what scrolls into view.
 func (m *tuiModel) markShown() {
 	r := m.curRoom()
-	if r == nil {
+	if r == nil || m.admin.on { // nothing is read behind the admin view
 		return
 	}
 	ids := messagesToMark(m.shown(), m.me, m.readDone)
@@ -728,6 +743,12 @@ func (m *tuiModel) update(msg tea.Msg) tea.Cmd {
 		}
 	}
 	var cmd tea.Cmd
+	if m.admin.on { // pastes go to the prompt, never to the compose box
+		if m.admin.asking() {
+			m.admin.ask, cmd = m.admin.ask.Update(msg)
+		}
+		return cmd
+	}
 	m.input, cmd = m.input.Update(msg)
 	return cmd
 }
@@ -817,7 +838,7 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.showHelp, m.info = false, nil
 		return nil, true
 	}
-	if (key == "?" && m.input.Value() == "" && !m.dmMode) || key == "f1" {
+	if (key == "?" && m.input.Value() == "" && !m.dmMode && !m.admin.asking()) || key == "f1" {
 		m.showHelp = true
 		return nil, true
 	}
@@ -828,15 +849,29 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 		}
 		return nil, true // any other key stays
 	}
+	if c := m.confirm; c != nil {
+		m.confirm, m.status = nil, ""
+		if key == "y" || key == "Y" {
+			c.do()
+		}
+		return nil, true
+	}
 	if key == "ctrl+c" {
 		return tea.Quit, true
+	}
+	if m.admin.on {
+		m.adminKey(k)
+		return nil, true
 	}
 	if m.files.on {
 		m.filesKey(key)
 		return nil, true
 	}
 	if m.roomFocus {
-		n := len(m.rooms) + 1 // the rooms, then Files
+		n := len(m.rooms) + 1 // the rooms, then Files, then an admin's Admin
+		if m.isAdmin {
+			n++
+		}
 		switch key {
 		case "up":
 			m.roomSel = (m.roomSel + n - 1) % max(n, 1)
@@ -846,6 +881,8 @@ func (m *tuiModel) onKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 			m.roomFocus = false
 			if key == "enter" && m.roomSel == len(m.rooms) {
 				m.openFiles()
+			} else if key == "enter" && m.roomSel == len(m.rooms)+1 {
+				m.openAdmin("")
 			} else if key == "enter" && m.roomSel < len(m.rooms) {
 				m.openRoom(m.roomSel)
 				m.markShown()
@@ -1092,6 +1129,7 @@ var tuiCommands = []struct{ name, args, help string }{
 	{"/read", "", "mark all your mentions read (also ^X)"},
 	{"/tz", "[Area/City]", "show or set your time zone"},
 	{"/bell", "[on|off]", "bell when you're mentioned"},
+	{"/admin", "[tab]", "admins: the settings (also /settings): people, stats, audit, files, install"},
 	{"/quit", "", "leave SideChat"},
 }
 
@@ -1161,6 +1199,8 @@ func (m *tuiModel) command(line string) tea.Cmd {
 			return nil
 		}
 		m.status = map[bool]string{true: "The bell rings when you're mentioned.", false: "The bell is off."}[m.bellOn]
+	case "/admin", "/settings":
+		m.openAdmin(arg)
 	case "/quit", "/exit":
 		return tea.Quit
 	default:
@@ -1170,7 +1210,7 @@ func (m *tuiModel) command(line string) tea.Cmd {
 }
 
 // helpLines is the ? overlay.
-func helpLines() []string {
+func helpLines(admin bool) []string {
 	keys := [][2]string{
 		{"← then ↑ ↓", "pick a room or Files (from an empty compose box); Enter opens"},
 		{"^N / ^P", "next / previous room"},
@@ -1184,12 +1224,18 @@ func helpLines() []string {
 		{"^X", "mark all your mentions read"},
 		{"Esc", "back out; on its own, quit (asks first)"},
 	}
+	if admin {
+		keys = append(keys, [2]string{"ADMIN", "below FILES: Tab or 1-5 tabs, ↑↓ pick, Enter details, r reload, q close"})
+	}
 	out := []string{stTitle.Render("Keys")}
 	for _, k := range keys {
 		out = append(out, fmt.Sprintf("  %-12s %s", k[0], k[1]))
 	}
 	out = append(out, "", stTitle.Render("Commands"))
 	for _, c := range tuiCommands {
+		if c.name == "/admin" && !admin {
+			continue
+		}
 		out = append(out, fmt.Sprintf("  %-22s %s", c.name+" "+c.args, c.help))
 	}
 	out = append(out, "", stTitle.Render("Receipts"), "  "+stRead.Render("✓ read")+" · "+stWorking.Render("◐ working")+" · "+stDelivered.Render("↓ delivered"), "", stDim.Render("Any key closes this."))
@@ -1290,6 +1336,12 @@ func (m *tuiModel) View() tea.View {
 			body = append(body, "")
 		}
 	}
+	if m.admin.on {
+		body = m.adminBody(rw, bodyH)
+		for len(body) < bodyH {
+			body = append(body, "")
+		}
+	}
 	if m.roomFocus && leftW == 0 { // no sidebar on a narrow screen: list the rooms in the body
 		body = []string{stTitle.Render("Rooms")}
 		for i, r := range m.rooms {
@@ -1304,6 +1356,13 @@ func (m *tuiModel) View() tea.View {
 			files = stSelected.Render("Files")
 		}
 		body = append(body, "", files)
+		if m.isAdmin {
+			admin := stTitle.Render("Admin")
+			if m.roomSel == len(m.rooms)+1 {
+				admin = stSelected.Render("Admin")
+			}
+			body = append(body, admin)
+		}
 		if len(body) > bodyH {
 			body = body[:bodyH]
 		}
@@ -1314,7 +1373,7 @@ func (m *tuiModel) View() tea.View {
 	if m.showHelp || m.info != nil {
 		page := m.info
 		if m.showHelp {
-			page = helpLines()
+			page = helpLines(m.isAdmin)
 		}
 		body = nil
 		for _, l := range page { // wrap, so narrow terminals see it all
@@ -1360,6 +1419,13 @@ func (m *tuiModel) View() tea.View {
 			files = stTitle.Render("FILES")
 		}
 		left = append(left, "", files)
+		if m.isAdmin {
+			admin := stDim.Render("ADMIN")
+			if m.roomFocus && m.roomSel == len(m.rooms)+1 {
+				admin = stSelected.Render(pad("ADMIN", leftW))
+			}
+			left = append(left, admin)
+		}
 	}
 	for i, l := range body {
 		if leftW > 0 {
@@ -1372,7 +1438,7 @@ func (m *tuiModel) View() tea.View {
 		out = append(out, pad(l, m.w))
 	}
 
-	if m.replyTo != nil {
+	if m.replyTo != nil && !m.admin.on {
 		preview := strings.ReplaceAll(cleanText(m.replyTo.Content), "\n", " ")
 		out = append(out, pad(stDim.Render(fmt.Sprintf("↳ replying to #%d %s: ", m.replyTo.ID, cleanText(m.replyTo.Sender)))+preview, m.w-12)+stDim.Render(" (esc: drop)"))
 	}
@@ -1380,10 +1446,18 @@ func (m *tuiModel) View() tea.View {
 	if why := m.readOnly(); why != "" && !m.dmMode {
 		compose = stDim.Render(why)
 	}
+	if m.admin.on {
+		compose = stDim.Render("Admin settings · q closes")
+		if m.admin.asking() {
+			compose = m.admin.ask.View()
+		}
+	}
 	out = append(out, strings.Split(stBox.Width(m.w).Render(compose), "\n")...)
 
 	help := "? help · ← rooms · ↑↓ select · r reply · ⇧Enter new line · ^D DM · /cmd · Esc quit"
 	switch {
+	case m.admin.on:
+		help = m.adminHelp()
 	case m.files.on && m.files.img != nil && len(m.files.pics) > 1:
 		help = "←→ other pictures · Esc back to the chat"
 	case m.files.on && m.files.img != nil && m.files.direct:
@@ -1396,21 +1470,27 @@ func (m *tuiModel) View() tea.View {
 		help = "↑↓ pick · Enter preview · Esc close"
 	case m.roomFocus:
 		help = "↑↓ pick a room or Files · Enter open · → or Esc back to typing"
+		if m.isAdmin {
+			help = "↑↓ pick a room, Files or Admin · Enter open · → or Esc back to typing"
+		}
 	case m.dmMode:
 		help = "type a username · Enter open DM · Esc cancel"
 	case m.scroll > 0:
 		help = fmt.Sprintf("scrolled up %d lines · PgDn newer · ", m.scroll) + help
 	}
 	foot := stDim.Render(help)
-	if m.sel >= 0 && m.sel < len(m.msgs) && !m.dmMode {
+	if m.sel >= 0 && m.sel < len(m.msgs) && !m.dmMode && !m.admin.on {
 		foot = receiptDetail(m.msgs[m.sel], m.me)
 	}
 	if m.status != "" {
 		foot = stErr.Render(m.status)
 	}
+	if m.confirm != nil {
+		foot = stErr.Render(m.confirm.text)
+	}
 	out = append(out, pad(foot, m.w))
 	v.SetContent(strings.Join(out, "\n"))
-	if !m.files.on && !m.showHelp && m.info == nil && !(m.roomFocus && leftW == 0) {
+	if !m.files.on && !m.admin.on && !m.showHelp && m.info == nil && !(m.roomFocus && leftW == 0) {
 		x := 3 // the mention bar and the hanging indent
 		if leftW > 0 {
 			x += leftW + 3

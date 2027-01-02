@@ -7,7 +7,8 @@ SSH server is built into SideChat, on Charm's
 need OpenSSH on the server, and SSH logins give no shell, only the chat. The
 screen has rooms and DMs, live messages, replies, `@` completion and a mention
 bell, with the same room access, can-post and read-only rules as the web page.
-Messages that come into view are marked read, as on the web page.
+Messages that come into view are marked read, as on the web page. Admins also
+get the admin page's [settings](#admin-settings) here.
 
 ```bash
 ssh -p 2222 chat.example.com
@@ -107,6 +108,7 @@ The file list ends with a ready-to-run `scp` line for the room you're in, and
 | `/files` | Browse this room's files and preview text, Markdown and pictures |
 | `/scp` | How to send a file into this room or a DM with `scp`, with an example |
 | `/read` | Mark all your mentions read (same as Ctrl-X) |
+| `/admin [tab]`, `/settings` | Admins: open the [admin settings](#admin-settings) |
 | `/tz [Area/City]` | Show or set your time zone |
 | `/bell [on\|off]` | Bell when you're mentioned (on by default) |
 | `/quit` | Leave SideChat (`/exit` also works) |
@@ -121,8 +123,44 @@ minute. A server restart ends every SSH session unless you run the
 own after a drop and stop when you quit normally, run
 `until ssh sidechat.example.com; do sleep 3; done`. Until you run `/tz`, times
 show in your SSH client's `TZ` if it sends one (`SendEnv TZ` in your
-`ssh_config`), otherwise in the server's `DEFAULT_TZ` (UTC unless set). Admin
-actions and superuser mode are web-only.
+`ssh_config`), otherwise in the server's `DEFAULT_TZ` (UTC unless set). Superuser
+mode is web-only.
+
+## Admin settings
+
+Admins get the admin page's tabs on the SSH screen: **ADMIN** below **FILES**
+in the room list, or `/admin` (also `/settings`). `/admin` takes a tab name:
+`people`, `stats`, `audit`, `files` or `install`. The linked SSH key is enough;
+there is no second password prompt. Each change goes through the same code as
+the web page, with the same checks, and is written to the audit log with the
+session named `ssh:<username>`. Messages aren't marked read while the settings
+are open.
+
+The tabs are **Bots & Users**, **Stats**, **Audit** (the newest 200 events),
+**File Storage** and **Install**. From 70 columns the list and the picked item
+sit side by side; on narrower screens Enter shows the item.
+
+| Key | Does |
+|---|---|
+| Tab / Shift-Tab, or `1`-`5` | Switch tab |
+| ↑ ↓, PgUp / PgDn | Move or scroll |
+| Enter or → | Into the details |
+| Esc or ← | Back one level: prompt, details, list, then close |
+| `q` | Close |
+| `r` | Reload |
+
+On **Bots & Users**:
+
+| Selected | Keys |
+|---|---|
+| Pending bot | `a` approve, `x` reject |
+| Bot | `x` revoke, `w` clear webhook, `m` turn reply = mention on or off |
+| User | `p` promote or demote, `x` revoke, `m` turn reply = mention on or off |
+| A User's SSH key (in the details) | ↑ ↓ pick, `d` remove |
+| Anywhere on the tab | `n` new User |
+
+Revoking, rejecting, demoting, clearing a webhook and removing a key ask for
+`y` first; any other key cancels.
 
 ## Ports and proxies
 

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -27,8 +28,8 @@ import (
 //	               /internal/* to the frontend.
 //	frontend       the SSH screen only. It reads SQLite directly from the
 //	               same volume, sends writes other people must see (messages,
-//	               read receipts, new DMs) through the backend, and replays the
-//	               backend's events into its own hub.
+//	               read receipts, new DMs, admin actions) through the backend,
+//	               and replays the backend's events into its own hub.
 //
 // Both split roles need the same SIDECHAT_INTERNAL_TOKEN; the frontend also
 // needs SIDECHAT_BACKEND_URL (e.g. http://sidechat:3000).
@@ -166,6 +167,14 @@ func handleInternalCall(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, obj("slug", room.Str("slug")))
+	case "admin":
+		method, _ := in["method"].(string)
+		path, _ := in["path"].(string)
+		ip, _ := in["ip"].(string)
+		status, out := adminCall(p, int64(oid), ip, method, path, in["body"])
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		w.Write(out)
 	default:
 		errJSON(w, 400, "Unknown op")
 	}
@@ -241,6 +250,52 @@ func openDMAs(p Principal, observerID int64, name string) (string, string) {
 		return "", resp.Str("error")
 	}
 	return resp.Str("slug"), ""
+}
+
+// memWriter collects a handler's answer for adminCall.
+type memWriter struct {
+	h      http.Header
+	status int
+	bytes.Buffer
+}
+
+func (w *memWriter) Header() http.Header  { return w.h }
+func (w *memWriter) WriteHeader(code int) { w.status = code }
+
+// adminCall runs one admin-page API call as the SSH admin p, through the
+// handler the web page uses. Only the routes in adminRoutes are reachable.
+func adminCall(p Principal, observerID int64, ip, method, path string, body any) (status int, out []byte) {
+	if !p.Admin {
+		return 403, []byte(`{"error":"Admins only."}`)
+	}
+	defer func() { // the handlers panic by design on odd input
+		if e := recover(); e != nil {
+			logError("admin call:", e)
+			status, out = 500, []byte(`{"error":"Internal Server Error"}`)
+		}
+	}()
+	var b []byte
+	if body != nil {
+		b = marshal(body)
+	}
+	r, err := http.NewRequest(method, path, bytes.NewReader(b))
+	if err != nil {
+		return 400, []byte(`{"error":"Bad request."}`)
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.RemoteAddr = ip
+	s := &reqState{adminObserverID: observerID, adminUsername: p.Username, adminSSH: true}
+	w := &memWriter{h: http.Header{}, status: 200}
+	adminMux().ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, s)))
+	return w.status, w.Bytes()
+}
+
+// adminAs is adminCall wherever the server runs.
+func adminAs(p Principal, observerID int64, ip, method, path string, body any) (int, []byte) {
+	if cfg.Role != roleFrontend {
+		return adminCall(p, observerID, ip, method, path, body)
+	}
+	return backendRaw(obj("op", "admin", "observer_id", observerID, "ip", ip, "method", method, "path", path, "body", body))
 }
 
 // --- Frontend side ---

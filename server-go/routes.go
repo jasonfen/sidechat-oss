@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"sync"
 )
 
 // routes registers every route, in server.ts order. Anything not here is
@@ -49,35 +50,13 @@ func routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /admin/bot-health", requireObserverAny(handleBotHealth))
 	mux.HandleFunc("POST /admin/login", handleAdminLogin)
 	mux.HandleFunc("POST /admin/logout", requireAdmin(handleAdminLogout))
-	mux.HandleFunc("GET /admin/data", requireAdmin(handleAdminData))
-
-	mux.HandleFunc("POST /admin/clients/{fingerprint}/approve", requireAdmin(handleClientApprove))
-	mux.HandleFunc("POST /admin/clients/{fingerprint}/reject", requireAdmin(handleClientReject))
-	mux.HandleFunc("POST /admin/clients/{fingerprint}/revoke", requireAdmin(handleClientRevoke))
-	mux.HandleFunc("POST /admin/clients/{fingerprint}/clear-webhook", requireAdmin(handleClientClearWebhook))
-	mux.HandleFunc("POST /admin/clients/{fingerprint}/reply-mention", requireAdmin(handleClientReplyMention))
-	mux.HandleFunc("POST /admin/observers", requireAdmin(handleCreateObserver))
-	mux.HandleFunc("POST /admin/observers/{id}/revoke", requireAdmin(handleObserverRevoke))
-	mux.HandleFunc("POST /admin/observers/{id}/reply-mention", requireAdmin(handleObserverReplyMention))
-	mux.HandleFunc("POST /admin/observers/{id}/promote", requireAdmin(handleObserverPromote))
-	mux.HandleFunc("POST /admin/observers/{id}/demote", requireAdmin(handleObserverDemote))
-	mux.HandleFunc("GET /admin/observers/{id}/keys", requireAdmin(handleAdminKeys))
-	mux.HandleFunc("DELETE /admin/observers/{id}/keys/{keyId}", requireAdmin(handleAdminKeysDelete))
-	mux.HandleFunc("POST /admin/settings/files", requireAdmin(handleAdminFileSettings))
+	adminRoutes(func(p string, h func(http.ResponseWriter, *http.Request)) { mux.HandleFunc(p, requireAdmin(h)) })
 
 	mux.HandleFunc("GET /messages/{id}/replies", requireSessionOrObserver(handleReplies))
-	mux.HandleFunc("DELETE /admin/messages", requireAdmin(handleAdminDeleteMessages))
 	mux.HandleFunc("GET /users", requireSessionOrObserver(handleUsers))
 
 	mux.HandleFunc("GET /rooms", requireSessionOrObserver(handleRooms))
 	mux.HandleFunc("POST /rooms/dm", requirePostSession(handleRoomsDm))
-	mux.HandleFunc("GET /admin/stats", requireAdmin(handleAdminStats))
-	mux.HandleFunc("GET /admin/audit", requireAdmin(handleAdminAudit))
-	mux.HandleFunc("GET /admin/rooms", requireAdmin(handleAdminRooms))
-	mux.HandleFunc("POST /admin/rooms", requireAdmin(handleAdminCreateRoom))
-	mux.HandleFunc("PATCH /admin/rooms/{id}", requireAdmin(handleAdminPatchRoom))
-	mux.HandleFunc("PUT /admin/rooms/{id}/members/{username}", requireAdmin(handleAdminPutMember))
-	mux.HandleFunc("DELETE /admin/rooms/{id}/members/{username}", requireAdmin(handleAdminDeleteMember))
 	mux.HandleFunc("POST /admin/superuser", requireAdmin(handleAdminSuperuser))
 
 	mux.HandleFunc("GET /static/{filename}", handleStatic)
@@ -102,6 +81,41 @@ func routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /dates", requireSessionOrObserver(handleDates))
 	mux.HandleFunc("GET /events", requireSessionOrObserver(handleEvents))
 }
+
+// adminRoutes lists the admin API once: routes() serves it behind
+// requireAdmin, and the SSH screen calls the same handlers (adminCall).
+func adminRoutes(handle func(string, func(http.ResponseWriter, *http.Request))) {
+	handle("GET /admin/data", handleAdminData)
+
+	handle("POST /admin/clients/{fingerprint}/approve", handleClientApprove)
+	handle("POST /admin/clients/{fingerprint}/reject", handleClientReject)
+	handle("POST /admin/clients/{fingerprint}/revoke", handleClientRevoke)
+	handle("POST /admin/clients/{fingerprint}/clear-webhook", handleClientClearWebhook)
+	handle("POST /admin/clients/{fingerprint}/reply-mention", handleClientReplyMention)
+	handle("POST /admin/observers", handleCreateObserver)
+	handle("POST /admin/observers/{id}/revoke", handleObserverRevoke)
+	handle("POST /admin/observers/{id}/reply-mention", handleObserverReplyMention)
+	handle("POST /admin/observers/{id}/promote", handleObserverPromote)
+	handle("POST /admin/observers/{id}/demote", handleObserverDemote)
+	handle("GET /admin/observers/{id}/keys", handleAdminKeys)
+	handle("DELETE /admin/observers/{id}/keys/{keyId}", handleAdminKeysDelete)
+	handle("POST /admin/settings/files", handleAdminFileSettings)
+	handle("DELETE /admin/messages", handleAdminDeleteMessages)
+
+	handle("GET /admin/stats", handleAdminStats)
+	handle("GET /admin/audit", handleAdminAudit)
+	handle("GET /admin/rooms", handleAdminRooms)
+	handle("POST /admin/rooms", handleAdminCreateRoom)
+	handle("PATCH /admin/rooms/{id}", handleAdminPatchRoom)
+	handle("PUT /admin/rooms/{id}/members/{username}", handleAdminPutMember)
+	handle("DELETE /admin/rooms/{id}/members/{username}", handleAdminDeleteMember)
+}
+
+var adminMux = sync.OnceValue(func() *http.ServeMux {
+	m := http.NewServeMux()
+	adminRoutes(m.HandleFunc)
+	return m
+})
 
 // `sidechat hash-password <pw>` prints a bcrypt hash Bun.password.verify
 // accepts (for docker-entrypoint.sh's ADMIN_PASSWORD).

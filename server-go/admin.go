@@ -13,7 +13,14 @@ import (
 
 // --- Admin API: bot lifecycle and Users ---
 
-func adminSid(r *http.Request) any { return adminSessionIdShort(st(r).adminSessionToken) }
+// adminSid names the admin session in audit lines; SSH calls have no token.
+func adminSid(r *http.Request) any {
+	s := st(r)
+	if s.adminSSH {
+		return "ssh:" + s.adminUsername
+	}
+	return adminSessionIdShort(s.adminSessionToken)
+}
 
 // POST /admin/clients/{fingerprint}/approve. None of the lifecycle calls
 // check that the fingerprint exists: unknown ones still answer 200.

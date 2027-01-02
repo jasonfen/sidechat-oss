@@ -85,6 +85,8 @@ func TestSplitRoles(t *testing.T) {
 	alice := mustRow("SELECT id FROM observers WHERE username = 'alice'").Int("id")
 	bob := mustRow("SELECT id FROM observers WHERE username = 'bob'").Int("id")
 	mustExec("INSERT OR IGNORE INTO room_members (room_id, username, role, added_by, added_at) VALUES (1, 'alice', 'member', 'boss', ?), (1, 'bob', 'member', 'boss', ?)", now, now)
+	mustExec("UPDATE observers SET role = 'admin' WHERE id = ?", alice)
+	mustExec("INSERT INTO clients (name, public_key, fingerprint, status, registered_at) VALUES ('newbot', 'k9', 'SHA256:ab/cd', 'pending', ?)", now)
 	k, line := newTestKey(t)
 	if status, body := linkKey(alice, line, nil, "alice"); status != 201 && status != 200 {
 		t.Fatalf("link: %d %v", status, body)
@@ -180,6 +182,22 @@ func TestSplitRoles(t *testing.T) {
 		r := mustRow("SELECT m.sender FROM files f JOIN messages m ON m.id = f.message_id WHERE f.filename = 'split.txt'")
 		return r != nil && r.Str("sender") == "alice"
 	})
+
+	// Admin actions from the frontend run, and are logged, on the backend.
+	key("\x15/admin\r")
+	waitFor("the admin view never drew", func() bool { return strings.Contains(out.String(), "Bots & Users") })
+	key("a")
+	waitFor("the approval never reached the backend", func() bool {
+		return mustRow("SELECT status FROM clients WHERE name = 'newbot'").Str("status") == "active"
+	})
+	waitFor("no audit line for the approval", func() bool {
+		return mustRow("SELECT 1 FROM audit_log WHERE event = 'client.approved' AND instr(data, 'ssh:alice') > 0") != nil
+	})
+	cfg.Role, cfg.BackendURL, cfg.InternalToken = roleFrontend, fmt.Sprintf("http://127.0.0.1:%d", bPort), token
+	defer func() { cfg.Role = roleAll }()
+	if status, _ := backendCall(obj("op", "admin", "observer_id", bob, "method", "GET", "path", "/admin/data")); status != 403 {
+		t.Fatalf("bob's admin call: %d, want 403", status)
+	}
 }
 
 // Kicks for one User or key reach a split frontend; the restart's kick-all

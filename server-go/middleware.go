@@ -31,6 +31,7 @@ type reqState struct {
 	adminObserverID   any
 	adminUsername     string
 	adminSessionToken string
+	adminSSH          bool // an admin action made on the SSH screen (adminCall)
 
 	// requireObserverAny (/admin/bot-health)
 	observerUsername, observerRole string
