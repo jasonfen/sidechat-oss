@@ -108,6 +108,7 @@ The file list ends with a ready-to-run `scp` line for the room you're in, and
 | `/files` | Browse this room's files and preview text, Markdown and pictures |
 | `/scp` | How to send a file into this room or a DM with `scp`, with an example |
 | `/read` | Mark all your mentions read (same as Ctrl-X) |
+| `/delete [id …]` | Admins: delete the selected message, or the ids given, after asking |
 | `/admin [tab]`, `/settings` | Admins: open the [admin settings](#admin-settings) |
 | `/tz [Area/City]` | Show or set your time zone |
 | `/bell [on\|off]` | Bell when you're mentioned (on by default) |
@@ -170,6 +171,13 @@ On **Rooms** (rooms, then direct messages, which are read-only):
 | `a` | Add a User or Bot as a member, by name |
 | `o` (on a member, in the details) | Switch between member and reader |
 | `d` (on a member, in the details) | Remove from the room |
+
+On the other tabs:
+
+| Tab | Keys |
+|---|---|
+| Audit | `/` filter by text, PgDn at the end loads older events |
+| File Storage | `e` edit the three limits, in MB |
 
 Revoking, rejecting, demoting, clearing a webhook, removing a key and removing a
 member ask for `y` first; any other key cancels.

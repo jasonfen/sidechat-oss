@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"slices"
@@ -158,6 +159,8 @@ type tuiAdmin struct {
 	keysOf int64 // the user keys belongs to
 	stats  adminStats
 	audit  []adminEvent
+	q      string // the audit filter
+	more   bool   // the last audit batch was full: there may be older events
 	sel    [8]int // the list cursor, per tab
 	detail bool   // focus in the detail pane
 	sub    int    // the row picked in the detail pane
@@ -233,14 +236,35 @@ func (m *tuiModel) adminLoad() {
 			a.stats = s
 		}
 	case "audit":
-		var r struct{ Events []adminEvent }
-		if m.adminDo("GET", "/admin/audit", nil, &r) {
-			a.audit = r.Events
-		}
+		a.audit = nil
+		m.adminAudit()
 	}
 	if a.on {
 		m.adminLoadKeys()
 	}
+}
+
+// adminAudit reads the next 200 audit events, older than those already read.
+func (m *tuiModel) adminAudit() {
+	a := &m.admin
+	q := url.Values{"q": {a.q}}
+	if n := len(a.audit); n > 0 {
+		q.Set("before", strconv.FormatInt(a.audit[n-1].ID, 10))
+	}
+	var r struct{ Events []adminEvent }
+	if m.adminDo("GET", "/admin/audit?"+q.Encode(), nil, &r) {
+		a.audit, a.more = append(a.audit, r.Events...), len(r.Events) == 200
+	}
+}
+
+// adminAtEnd is whether a one-page tab is scrolled to its last line.
+func (m *tuiModel) adminAtEnd() bool {
+	_, rw, bodyH := m.dims()
+	n := 0
+	for _, l := range m.adminPage(rw) {
+		n += len(wrapIndent(l, max(rw, 10)))
+	}
+	return m.admin.scroll >= n-max(bodyH-1, 1)
 }
 
 // adminLoadKeys reads the picked User's SSH keys, once per pick.
@@ -409,6 +433,9 @@ func (m *tuiModel) adminKey(k tea.KeyPressMsg) {
 	case "pgup":
 		move(-page)
 	case "pgdown":
+		if m.adminTab() == "audit" && a.more && m.adminAtEnd() {
+			m.adminAudit()
+		}
 		move(page)
 	case "enter", "right":
 		if _, ok := m.adminPicked(); ok {
@@ -426,6 +453,17 @@ func (m *tuiModel) adminKey(k tea.KeyPressMsg) {
 			m.adminPeopleKey(key)
 		case "rooms":
 			m.adminRoomsKey(key)
+		case "audit":
+			if key == "/" {
+				m.adminAsk([]adminField{{label: "Filter", value: a.q}}, func(v []string) {
+					a.q, a.scroll = strings.TrimSpace(v[0]), 0
+					m.adminLoad()
+				})
+			}
+		case "files":
+			if key == "e" {
+				m.adminEditLimits()
+			}
 		}
 	}
 }
@@ -580,6 +618,59 @@ func (m *tuiModel) adminRoomsKey(key string) {
 	}
 }
 
+func (m *tuiModel) adminEditLimits() {
+	s := m.admin.data.FileStorage.Settings
+	var fields []adminField
+	for _, f := range []struct {
+		label string
+		v     float64
+	}{{"Largest file, MB", s.MaxFile}, {"Per User or Bot, MB", s.MaxUser}, {"All files, MB", s.MaxTotal}} {
+		fields = append(fields, adminField{label: f.label, value: strconv.Itoa(int(math.Round(f.v / (1 << 20))))})
+	}
+	m.adminAsk(fields, func(v []string) {
+		var n [3]int64
+		for i := range n {
+			var err error
+			if n[i], err = strconv.ParseInt(strings.TrimSpace(v[i]), 10, 32); err != nil || n[i] <= 0 {
+				m.status = "All values must be positive numbers"
+				return
+			}
+		}
+		m.adminWrite("POST", "/admin/settings/files",
+			map[string]any{"max_file_size": n[0] << 20, "max_user_storage": n[1] << 20, "max_total_storage": n[2] << 20}, "File settings saved")
+	})
+}
+
+// deleteCommand is /delete [id …]: the ids given, else the selected message.
+func (m *tuiModel) deleteCommand(arg string) {
+	if !m.refreshUser() || !m.isAdmin {
+		m.status = "Only admins can delete messages."
+		return
+	}
+	var ids []int64
+	for _, f := range strings.Fields(arg) {
+		id, err := strconv.ParseInt(strings.TrimPrefix(f, "#"), 10, 64)
+		if err != nil || id <= 0 {
+			m.status = "Usage: /delete [id …], or select a message first."
+			return
+		}
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 && m.sel >= 0 && m.sel < len(m.msgs) {
+		ids = []int64{m.msgs[m.sel].ID}
+	}
+	if len(ids) == 0 {
+		m.status = "Usage: /delete [id …], or select a message first."
+		return
+	}
+	m.confirm = &tuiConfirm{fmt.Sprintf("Delete %d message(s)? y to delete", len(ids)), func() {
+		var r struct{ Deleted int }
+		if m.adminDo("DELETE", "/admin/messages", map[string]any{"ids": ids}, &r) {
+			m.sel, m.status = -1, fmt.Sprintf("Deleted %d message(s)", r.Deleted)
+		}
+	}}
+}
+
 // --- Drawing ---
 
 func ago(iso string) string {
@@ -653,8 +744,13 @@ func (m *tuiModel) adminHelp() string {
 	if m.adminTab() == "people" {
 		keys += "n new user · "
 	}
-	if m.adminTab() == "rooms" {
+	switch m.adminTab() {
+	case "rooms":
 		keys += "n new room · "
+	case "audit":
+		keys += "/ filter · PgDn older · "
+	case "files":
+		keys += "e edit limits · "
 	}
 	return keys + "Tab next · r reload · Esc back · q close"
 }
@@ -865,7 +961,12 @@ func (m *tuiModel) adminPage(rw int) (out []string) {
 			}
 			out = append(out, l)
 		}
-		if len(out) == 0 {
+		if a.q != "" {
+			if len(out) == 0 {
+				out = []string{"No events match."}
+			}
+			out = append([]string{stDim.Render("Filter: " + cleanText(a.q))}, out...)
+		} else if len(out) == 0 {
 			out = []string{stDim.Render("No events yet.")}
 		}
 	case "files":

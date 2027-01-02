@@ -1129,6 +1129,7 @@ var tuiCommands = []struct{ name, args, help string }{
 	{"/read", "", "mark all your mentions read (also ^X)"},
 	{"/tz", "[Area/City]", "show or set your time zone"},
 	{"/bell", "[on|off]", "bell when you're mentioned"},
+	{"/delete", "[id …]", "admins: delete the selected message, or those ids"},
 	{"/admin", "[tab]", "admins: the settings (also /settings): people, rooms, stats, audit, files, install"},
 	{"/quit", "", "leave SideChat"},
 }
@@ -1199,6 +1200,8 @@ func (m *tuiModel) command(line string) tea.Cmd {
 			return nil
 		}
 		m.status = map[bool]string{true: "The bell rings when you're mentioned.", false: "The bell is off."}[m.bellOn]
+	case "/delete":
+		m.deleteCommand(arg)
 	case "/admin", "/settings":
 		m.openAdmin(arg)
 	case "/quit", "/exit":
@@ -1233,7 +1236,7 @@ func helpLines(admin bool) []string {
 	}
 	out = append(out, "", stTitle.Render("Commands"))
 	for _, c := range tuiCommands {
-		if c.name == "/admin" && !admin {
+		if !admin && strings.HasPrefix(c.help, "admins:") {
 			continue
 		}
 		out = append(out, fmt.Sprintf("  %-22s %s", c.name+" "+c.args, c.help))

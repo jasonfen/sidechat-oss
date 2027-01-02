@@ -276,3 +276,79 @@ func TestAdminRooms(t *testing.T) {
 		t.Errorf("archiving general: %q", m.status)
 	}
 }
+
+func TestAdminFilesAndAudit(t *testing.T) {
+	m := adminTUI(t)
+	typeText(m, "/admin files")
+	press(m, tea.KeyEnter)
+	typeText(m, "e")
+	for _, v := range []string{"7", "70", "700"} {
+		m.admin.ask.SetValue(v)
+		press(m, tea.KeyEnter)
+	}
+	if s := getFileSettings(); s.maxFileSize != 7<<20 || s.maxUserStorage != 70<<20 || s.maxTotalStorage != 700<<20 {
+		t.Fatalf("limits %+v (%q)", s, m.status)
+	}
+	typeText(m, "e")
+	m.admin.ask.SetValue("-1")
+	press(m, tea.KeyEnter, tea.KeyEnter, tea.KeyEnter)
+	if m.status != "All values must be positive numbers" || getFileSettings().maxFileSize != 7<<20 {
+		t.Errorf("negative limit: %q", m.status)
+	}
+
+	for range 250 {
+		mustExec("INSERT INTO audit_log (ts, event, data) VALUES ('2027-01-01T00:00:00', 'filler', '{}')")
+	}
+	mustExec(`INSERT INTO audit_log (ts, event, data) VALUES ('2027-01-01T00:00:00', 'needle.found', '{"x":"needle"}')`)
+	typeText(m, "3") // files → another tab and back to audit
+	typeText(m, "4")
+	if m.adminTab() != "audit" || len(m.admin.audit) != 200 {
+		t.Fatalf("%s: %d events", m.adminTab(), len(m.admin.audit))
+	}
+	for range 100 {
+		press(m, tea.KeyPgDown)
+		m.View()
+	}
+	if len(m.admin.audit) <= 250 {
+		t.Errorf("PgDn loaded %d events", len(m.admin.audit))
+	}
+	typeText(m, "/needle")
+	press(m, tea.KeyEnter)
+	if len(m.admin.audit) != 1 || !strings.Contains(screen(m), "needle.found") {
+		t.Errorf("filter: %d events\n%s", len(m.admin.audit), screen(m))
+	}
+}
+
+func TestAdminDelete(t *testing.T) {
+	m := tuiForKeys(t)
+	typeText(m, "doomed")
+	press(m, tea.KeyEnter)
+	m.Update(hubMsg(m.sub.take()))
+	id := mustRow("SELECT id FROM messages ORDER BY id DESC LIMIT 1").Int("id")
+	there := func() bool { return mustRow("SELECT 1 FROM messages WHERE id = ?", id) != nil }
+	command := func(answer string) {
+		press(m, tea.KeyUp)
+		typeText(m, "/delete")
+		press(m, tea.KeyEnter)
+		typeText(m, answer)
+	}
+	command("")
+	if !there() || !strings.Contains(m.status, "Only admins") {
+		t.Fatalf("non-admin: there=%v %q", there(), m.status)
+	}
+	press(m, tea.KeyEscape)
+	mustExec("UPDATE observers SET role = 'admin' WHERE id = 1")
+	command("n")
+	if !there() {
+		t.Fatal("n deleted")
+	}
+	press(m, tea.KeyEscape)
+	command("y")
+	if there() || !auditHas("admin.messages.bulk_delete", `"admin_session_id":"ssh:alice"`) {
+		t.Fatalf("y: there=%v %q", there(), m.status)
+	}
+	m.Update(hubMsg(m.sub.take()))
+	if strings.Contains(screen(m), "doomed") {
+		t.Error("the deleted message is still on screen")
+	}
+}
