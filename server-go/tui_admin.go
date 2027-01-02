@@ -25,6 +25,7 @@ var auditBadRe = regexp.MustCompile(`fail|denied|rejected|violation|timeout|refu
 
 var adminTabs = []struct{ key, title string }{
 	{"people", "Bots & Users"},
+	{"rooms", "Rooms"},
 	{"stats", "Stats"},
 	{"audit", "Audit"},
 	{"files", "File Storage"},
@@ -80,6 +81,28 @@ type adminData struct {
 	} `json:"fileStorage"`
 }
 
+type adminRoom struct {
+	ID       int64
+	Slug     string
+	Name     string
+	Kind     string
+	Topic    string
+	Archived bool
+	Members  []struct{ Username, Role string }
+	Messages int `json:"message_count"`
+}
+
+func (r adminRoom) label() string {
+	if r.Kind != "dm" {
+		return "#" + r.Slug
+	}
+	var names []string
+	for _, x := range r.Members {
+		names = append(names, x.Username)
+	}
+	return strings.Join(names, " ↔ ")
+}
+
 type adminStats struct {
 	Uptime     float64
 	Totals     map[string]float64
@@ -130,6 +153,7 @@ type tuiAdmin struct {
 	on     bool
 	tab    int
 	data   adminData
+	rooms  []adminRoom
 	keys   []adminKeyRow
 	keysOf int64 // the user keys belongs to
 	stats  adminStats
@@ -173,7 +197,7 @@ func (m *tuiModel) adminTab() string { return adminTabs[m.admin.tab].key }
 // adminDo calls the admin API; false leaves the reason in the status line.
 func (m *tuiModel) adminDo(method, path string, body, out any) bool {
 	status, b := adminAs(m.principal(), m.observerID, m.ip, method, path, body)
-	if status >= 400 {
+	if status >= 300 { // a name like ".." gets the mux's redirect
 		var e struct{ Error string }
 		json.Unmarshal(b, &e)
 		if e.Error == "" {
@@ -197,6 +221,11 @@ func (m *tuiModel) adminLoad() {
 		var d adminData
 		if m.adminDo("GET", "/admin/data", nil, &d) {
 			a.data, a.keysOf = d, 0
+		}
+	case "rooms":
+		var r struct{ Rooms []adminRoom }
+		if m.adminDo("GET", "/admin/rooms", nil, &r) {
+			a.rooms = r.Rooms
 		}
 	case "stats":
 		var s adminStats
@@ -247,6 +276,20 @@ func (m *tuiModel) adminItems() []adminItem {
 				sub = "admin"
 			}
 			out = append(out, adminItem{"Users", u.Username, sub, u})
+		}
+	}
+	if m.adminTab() == "rooms" {
+		for _, kind := range []struct{ kind, group string }{{"room", "Rooms"}, {"dm", "Direct messages"}} {
+			for _, r := range a.rooms {
+				if r.Kind != kind.kind {
+					continue
+				}
+				sub := ""
+				if r.Archived {
+					sub = "archived"
+				}
+				out = append(out, adminItem{kind.group, r.label(), sub, r})
+			}
 		}
 	}
 	return out
@@ -381,6 +424,8 @@ func (m *tuiModel) adminKey(k tea.KeyPressMsg) {
 		switch m.adminTab() {
 		case "people":
 			m.adminPeopleKey(key)
+		case "rooms":
+			m.adminRoomsKey(key)
 		}
 	}
 }
@@ -388,8 +433,15 @@ func (m *tuiModel) adminKey(k tea.KeyPressMsg) {
 // adminSubCount is how many rows the detail pane's cursor can pick.
 func (m *tuiModel) adminSubCount() int {
 	it, _ := m.adminPicked()
-	if u, ok := it.obj.(adminUser); ok && u.ID == m.admin.keysOf {
-		return len(m.admin.keys)
+	switch x := it.obj.(type) {
+	case adminUser:
+		if x.ID == m.admin.keysOf {
+			return len(m.admin.keys)
+		}
+	case adminRoom:
+		if x.Kind != "dm" {
+			return len(x.Members)
+		}
 	}
 	return 0
 }
@@ -458,6 +510,76 @@ func (m *tuiModel) adminNewUser() {
 		})
 }
 
+func (m *tuiModel) adminRoomsKey(key string) {
+	if key == "n" {
+		m.adminAsk([]adminField{{label: "Slug"}, {label: "Name (optional)"}, {label: "Topic (optional)"}}, func(v []string) {
+			body := map[string]any{"slug": strings.TrimSpace(v[0])}
+			for i, k := range []string{"name", "topic"} {
+				if s := strings.TrimSpace(v[i+1]); s != "" {
+					body[k] = s
+				}
+			}
+			m.adminWrite("POST", "/admin/rooms", body, "Created #"+cleanText(strings.TrimSpace(v[0])))
+		})
+		return
+	}
+	it, ok := m.adminPicked()
+	r, isRoom := it.obj.(adminRoom)
+	if !ok || !isRoom || r.Kind == "dm" {
+		return
+	}
+	path := fmt.Sprintf("/admin/rooms/%d", r.ID)
+	member := func(name string) string { return path + "/members/" + url.PathEscape(name) }
+	switch key {
+	case "e":
+		m.adminAsk([]adminField{{label: "Name", value: r.Name}}, func(v []string) {
+			m.adminWrite("PATCH", path, map[string]any{"name": v[0]}, "Renamed")
+		})
+	case "t":
+		m.adminAsk([]adminField{{label: "Topic (empty clears)", value: r.Topic}}, func(v []string) {
+			var topic any
+			if v[0] != "" {
+				topic = v[0]
+			}
+			m.adminWrite("PATCH", path, map[string]any{"topic": topic}, "Topic set")
+		})
+	case "z":
+		if r.ID != GENERAL_ROOM_ID {
+			done := "Archived"
+			if r.Archived {
+				done = "Unarchived"
+			}
+			m.adminWrite("PATCH", path, map[string]any{"archived": !r.Archived}, done)
+		}
+	case "a":
+		m.adminAsk([]adminField{{label: "Add user or bot"}}, func(v []string) {
+			name := strings.TrimPrefix(strings.TrimSpace(v[0]), "@")
+			if name != "" {
+				m.adminWrite("PUT", member(name), map[string]any{"role": "member"}, "Added "+cleanText(name))
+			}
+		})
+	case "o", "d":
+		if !m.admin.detail || m.admin.sub >= len(r.Members) {
+			return
+		}
+		x := r.Members[m.admin.sub]
+		name := cleanText(x.Username)
+		if key == "o" {
+			role := "reader"
+			if x.Role == "reader" {
+				role = "member"
+			}
+			m.adminWrite("PUT", member(x.Username), map[string]any{"role": role}, name+" is now a "+role)
+			return
+		}
+		m.adminConfirm("Remove "+name+" from "+cleanText(r.label())+"?", func() {
+			if m.adminWrite("DELETE", member(x.Username), nil, "Removed "+name) {
+				m.admin.sub = max(m.admin.sub-1, 0)
+			}
+		})
+	}
+}
+
 // --- Drawing ---
 
 func ago(iso string) string {
@@ -510,6 +632,17 @@ func (m *tuiModel) adminHelp() string {
 			if x.Webhook != "" {
 				keys += "w clear webhook · "
 			}
+		case adminRoom:
+			if x.Kind == "dm" {
+				break
+			}
+			keys = "e rename · t topic · a add member · "
+			if x.ID != GENERAL_ROOM_ID {
+				keys += "z archive · "
+			}
+			if a.detail {
+				keys = "o member/reader · d remove · " + keys
+			}
 		case adminUser:
 			keys = "p promote/demote · x revoke · m reply=mention · "
 			if a.detail {
@@ -519,6 +652,9 @@ func (m *tuiModel) adminHelp() string {
 	}
 	if m.adminTab() == "people" {
 		keys += "n new user · "
+	}
+	if m.adminTab() == "rooms" {
+		keys += "n new room · "
 	}
 	return keys + "Tab next · r reload · Esc back · q close"
 }
@@ -541,7 +677,7 @@ func (m *tuiModel) adminBody(rw, bodyH int) []string {
 	}
 	rows := max(bodyH-1, 1)
 	items := m.adminItems()
-	if items == nil && m.adminTab() != "people" {
+	if items == nil && m.adminTab() != "people" && m.adminTab() != "rooms" {
 		return append([]string{bar}, m.adminScroll(m.adminPage(rw), rw, rows, -1)...)
 	}
 	if len(items) == 0 {
@@ -638,6 +774,30 @@ func (m *tuiModel) adminDetail(it adminItem) (out []string, cur int) {
 		return "on"
 	}
 	switch x := it.obj.(type) {
+	case adminRoom:
+		title := cleanText(x.Name)
+		if x.Kind == "dm" {
+			title = cleanText(x.label())
+		}
+		if x.Archived {
+			title += " (archived)"
+		}
+		out = append(out, stTitle.Render(title))
+		if x.Kind == "dm" {
+			out = append(out, stDim.Render(fmt.Sprintf("Direct message · %d messages", x.Messages)), "",
+				stDim.Render("A DM's members are fixed: there is nothing to change here."))
+			break
+		}
+		out = append(out, stDim.Render(fmt.Sprintf("#%s · %d messages", cleanText(x.Slug), x.Messages)))
+		kv("Topic", text(x.Topic, "none"))
+		out = append(out, "", stTitle.Render(fmt.Sprintf("Members (%d)", len(x.Members))))
+		for i, u := range x.Members {
+			l := pad(cleanText(u.Username), 20) + " " + cleanText(u.Role)
+			if a.detail && i == a.sub {
+				cur, l = len(out), stSelected.Render(l)
+			}
+			out = append(out, l)
+		}
 	case adminPending:
 		out = append(out, stTitle.Render(cleanText(x.Name)), stDim.Render("Bot asking to join"))
 		kv("Fingerprint", cleanText(x.Fingerprint))

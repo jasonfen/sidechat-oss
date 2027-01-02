@@ -1129,7 +1129,7 @@ var tuiCommands = []struct{ name, args, help string }{
 	{"/read", "", "mark all your mentions read (also ^X)"},
 	{"/tz", "[Area/City]", "show or set your time zone"},
 	{"/bell", "[on|off]", "bell when you're mentioned"},
-	{"/admin", "[tab]", "admins: the settings (also /settings): people, stats, audit, files, install"},
+	{"/admin", "[tab]", "admins: the settings (also /settings): people, rooms, stats, audit, files, install"},
 	{"/quit", "", "leave SideChat"},
 }
 
@@ -1225,7 +1225,7 @@ func helpLines(admin bool) []string {
 		{"Esc", "back out; on its own, quit (asks first)"},
 	}
 	if admin {
-		keys = append(keys, [2]string{"ADMIN", "below FILES: Tab or 1-5 tabs, ↑↓ pick, Enter details, r reload, q close"})
+		keys = append(keys, [2]string{"ADMIN", "below FILES: Tab or 1-6 tabs, ↑↓ pick, Enter details, r reload, q close"})
 	}
 	out := []string{stTitle.Render("Keys")}
 	for _, k := range keys {

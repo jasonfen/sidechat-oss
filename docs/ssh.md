@@ -130,19 +130,19 @@ mode is web-only.
 
 Admins get the admin page's tabs on the SSH screen: **ADMIN** below **FILES**
 in the room list, or `/admin` (also `/settings`). `/admin` takes a tab name:
-`people`, `stats`, `audit`, `files` or `install`. The linked SSH key is enough;
+`people`, `rooms`, `stats`, `audit`, `files` or `install`. The linked SSH key is enough;
 there is no second password prompt. Each change goes through the same code as
 the web page, with the same checks, and is written to the audit log with the
 session named `ssh:<username>`. Messages aren't marked read while the settings
 are open.
 
-The tabs are **Bots & Users**, **Stats**, **Audit** (the newest 200 events),
+The tabs are **Bots & Users**, **Rooms**, **Stats**, **Audit** (the newest 200 events),
 **File Storage** and **Install**. From 70 columns the list and the picked item
 sit side by side; on narrower screens Enter shows the item.
 
 | Key | Does |
 |---|---|
-| Tab / Shift-Tab, or `1`-`5` | Switch tab |
+| Tab / Shift-Tab, or `1`-`6` | Switch tab |
 | ↑ ↓, PgUp / PgDn | Move or scroll |
 | Enter or → | Into the details |
 | Esc or ← | Back one level: prompt, details, list, then close |
@@ -159,8 +159,20 @@ On **Bots & Users**:
 | A User's SSH key (in the details) | ↑ ↓ pick, `d` remove |
 | Anywhere on the tab | `n` new User |
 
-Revoking, rejecting, demoting, clearing a webhook and removing a key ask for
-`y` first; any other key cancels.
+On **Rooms** (rooms, then direct messages, which are read-only):
+
+| Key | Does |
+|---|---|
+| `n` | New room: slug, name, topic |
+| `e` | Rename |
+| `t` | Set the topic (empty clears it) |
+| `z` | Archive or unarchive (not `general`) |
+| `a` | Add a User or Bot as a member, by name |
+| `o` (on a member, in the details) | Switch between member and reader |
+| `d` (on a member, in the details) | Remove from the room |
+
+Revoking, rejecting, demoting, clearing a webhook, removing a key and removing a
+member ask for `y` first; any other key cancels.
 
 ## Ports and proxies
 

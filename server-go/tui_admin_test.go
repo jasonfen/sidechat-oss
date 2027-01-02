@@ -225,3 +225,54 @@ func TestAdminLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminRooms(t *testing.T) {
+	m := adminTUI(t)
+	typeText(m, "/admin rooms")
+	press(m, tea.KeyEnter)
+	if m.adminTab() != "rooms" {
+		t.Fatalf("tab %s", m.adminTab())
+	}
+	typeText(m, "nplans")
+	press(m, tea.KeyEnter, tea.KeyEnter, tea.KeyEnter)
+	if mustRow("SELECT 1 FROM rooms WHERE slug = 'plans'") == nil || !auditHas("room.created", `"slug":"plans"`) {
+		t.Fatalf("no #plans: %q", m.status)
+	}
+	id := mustRow("SELECT id FROM rooms WHERE slug = 'plans'").Int("id")
+	role := func() string { return memberRole(id, "reader") }
+	pickItem(t, m, "#plans")
+	typeText(m, "anobody")
+	press(m, tea.KeyEnter)
+	if !strings.Contains(m.status, "No user or bot named nobody") {
+		t.Errorf("status %q", m.status)
+	}
+	typeText(m, "areader")
+	press(m, tea.KeyEnter)
+	if role() != "member" || !auditHas("room.member_set", `"username":"reader"`) {
+		t.Fatalf("add: %q (%q)", role(), m.status)
+	}
+	press(m, tea.KeyEnter, tea.KeyDown) // into the members: alice, reader
+	typeText(m, "o")
+	if role() != "reader" {
+		t.Fatalf("o: %q (%q)", role(), m.status)
+	}
+	typeText(m, "dn")
+	if role() != "reader" {
+		t.Fatal("d then n removed")
+	}
+	typeText(m, "dy")
+	if role() != "" {
+		t.Fatalf("d then y: %q (%q)", role(), m.status)
+	}
+	typeText(m, "e")
+	m.admin.ask.SetValue("Big plans")
+	press(m, tea.KeyEnter)
+	typeText(m, "z")
+	if r := getRoom(id); r.Str("name") != "Big plans" || !truthy(r.Get("archived_at")) {
+		t.Fatalf("rename/archive: %v %q", r, m.status)
+	}
+	var out struct{ Error string }
+	if m.adminDo("PATCH", "/admin/rooms/1", map[string]any{"archived": true}, &out) || m.status != "general can't be archived" {
+		t.Errorf("archiving general: %q", m.status)
+	}
+}
