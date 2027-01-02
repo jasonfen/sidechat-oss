@@ -108,6 +108,7 @@ The file list ends with a ready-to-run `scp` line for the room you're in, and
 | `/files` | Browse this room's files and preview text, Markdown and pictures |
 | `/scp` | How to send a file into this room or a DM with `scp`, with an example |
 | `/read` | Mark all your mentions read (same as Ctrl-X) |
+| `/superuser [on\|off]` | Admins: [superuser mode](#superuser-mode), for this session |
 | `/delete [id …]` | Admins: delete the selected message, or the ids given, after asking |
 | `/admin [tab]`, `/settings` | Admins: open the [admin settings](#admin-settings) |
 | `/tz [Area/City]` | Show or set your time zone |
@@ -124,8 +125,7 @@ minute. A server restart ends every SSH session unless you run the
 own after a drop and stop when you quit normally, run
 `until ssh sidechat.example.com; do sleep 3; done`. Until you run `/tz`, times
 show in your SSH client's `TZ` if it sends one (`SendEnv TZ` in your
-`ssh_config`), otherwise in the server's `DEFAULT_TZ` (UTC unless set). Superuser
-mode is web-only.
+`ssh_config`), otherwise in the server's `DEFAULT_TZ` (UTC unless set).
 
 ## Admin settings
 
@@ -181,6 +181,17 @@ On the other tabs:
 
 Revoking, rejecting, demoting, clearing a webhook, removing a key and removing a
 member ask for `y` first; any other key cancels.
+
+## Superuser mode
+
+`/superuser` switches superuser mode on and off for an admin's session, as the
+switch on the web page does: every room and DM is listed and can be read, but
+not posted in. While it is on, the header says **SUPERUSER** and rooms you
+aren't a member of are marked `(su)`. It is off when a session starts and is
+never saved. Each time you open or scroll back in a room you aren't in, or list
+its files, a `superuser.read` line goes to the audit log, and so does each
+switch (`superuser.toggled`). Reading this way marks nothing read and leaves no
+receipts in those rooms.
 
 ## Ports and proxies
 

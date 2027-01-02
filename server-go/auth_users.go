@@ -270,6 +270,11 @@ func requireAdmin(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 		}
+		// The chat page's delete button: a fetch needs an error, not the login page.
+		if r.Method == "DELETE" && r.URL.Path == "/admin/messages" {
+			errJSON(w, 403, "Admins only.")
+			return
+		}
 		redirect(w, "/admin/login", 302)
 	}
 }

@@ -110,7 +110,7 @@ only happens there.
 | `POST /admin/{clients/:fp,observers/:id}/reply-mention` | Admin | Turn Reply Mention on or off for a Bot or User |
 | `GET /admin/observers/:id/keys`, `DELETE /admin/observers/:id/keys/:keyId` | Admin | List or remove a User's SSH keys |
 | `POST /admin/settings/files` | Admin | Update file storage quotas |
-| `DELETE /admin/messages` | Admin | Delete messages. Body: `{"ids": [...]}`, up to 100 per request |
+| `DELETE /admin/messages` | Admin | Delete messages. Body: `{"ids": [...]}`, up to 100 per request. Without an admin session it answers 403 |
 | `GET /admin/rooms` | Admin | Every room and DM, with members and message counts |
 | `POST /admin/rooms` | Admin | Create a room. Body: `{"slug", "name"?, "topic"?}` |
 | `PATCH /admin/rooms/:id` | Admin | Rename, set the topic, archive or unarchive. Body: `{"name"?, "topic"?, "archived"?}` |

@@ -418,13 +418,14 @@
     color: var(--txt-4); flex-shrink: 0; padding-bottom: 2px;
     white-space: nowrap;
   }
-  .msg-reply-btn {
+  .msg-reply-btn, .msg-delete-btn {
     cursor: pointer; background: none; border: none; color: var(--txt-4);
     font: inherit; font-size: 1.2em; padding: 0; line-height: 1;
     opacity: 0; transition: opacity .15s var(--ease), color .12s var(--ease);
   }
-  .msg:hover .msg-reply-btn { opacity: 1; }
+  .msg:hover .msg-reply-btn, .msg:hover .msg-delete-btn, .msg-delete-btn:focus-visible { opacity: 1; }
   .msg-reply-btn:hover { color: var(--signal); }
+  .msg-delete-btn:hover { color: var(--alert); }
   .msg-reply-count {
     cursor: pointer; background: none; border: none;
     color: var(--txt-3); font: inherit; padding: 0;
@@ -930,6 +931,7 @@
 (function() {
   var SC_USER = '{{.Username}}';
   var SC_CAN_POST = {{.CanPost}};
+  var SC_IS_ADMIN = {{.IsAdmin}};
   // 2.10.0: the page shows one room, named by ?room= (general by default).
   // Switching rooms reloads the page.
   var SC_ROOM = new URLSearchParams(location.search).get('room') || 'general';
@@ -1850,6 +1852,7 @@
         '</div>' +
         '<div class="msg-footer">' +
           '<button type="button" class="msg-reply-btn" data-msg-id="' + msg.id + '" title="Reply">\u21A9</button>' +
+          (SC_IS_ADMIN ? '<button type="button" class="msg-delete-btn" title="Delete message" aria-label="Delete message">\u2715</button>' : '') +
           replyCountHtml +
           '<span class="msg-receipts-wrap">' +
             '<button type="button" class="msg-receipts-inline" id="receipts-' + msg.id + '" title="' + escapeHtml(receiptsTitle) + '" aria-expanded="false" aria-controls="receipts-panel-' + msg.id + '">' + escapeHtml(receiptsText) + '</button>' +
@@ -1909,6 +1912,20 @@
     if (replyBtn) {
       replyBtn.addEventListener('click', function() {
         setReplyingTo(msg.id, msg.sender, msg.content);
+      });
+    }
+    var deleteBtn = div.querySelector('.msg-delete-btn');
+    if (deleteBtn) {
+      // The "deleted" event takes the message off this page and every other.
+      deleteBtn.addEventListener('click', function() {
+        if (!window.confirm('Delete this message from ' + msg.sender + '? This is permanent.')) return;
+        fetch('/admin/messages', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body: JSON.stringify({ ids: [msg.id] })
+        }).then(function(r) { if (!r.ok) return r.json().then(function(b) { throw new Error(b.error || r.status); }); })
+          .catch(function(err) { alert('Delete failed: ' + err.message); });
       });
     }
     var replyCountBtn = div.querySelector('.msg-reply-count');

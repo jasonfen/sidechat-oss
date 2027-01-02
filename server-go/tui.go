@@ -206,7 +206,50 @@ func (m *tuiModel) close() {
 	close(m.done)
 }
 
-func (m *tuiModel) principal() Principal { return sshPrincipal(m.observerID) }
+// principal includes this session's superuser mode.
+func (m *tuiModel) principal() Principal { return m.sub.sshPrincipal() }
+
+// mayRead checks room r before its history is read, and logs a superuser's
+// read of a room they aren't in, as the web page's list reads do (path is the
+// web request's).
+func (m *tuiModel) mayRead(r *tuiRoom, path string) bool {
+	p, room := m.principal(), getRoom(r.ID)
+	if roomAccess(p, room) == "none" {
+		return false
+	}
+	auditSuperuserRead(p, room, path)
+	return true
+}
+
+// superuserCommand is /superuser [on|off]: for this session only.
+func (m *tuiModel) superuserCommand(arg string) {
+	if !m.refreshUser() || !m.isAdmin {
+		m.status = "Only admins can use superuser mode."
+		return
+	}
+	on := !m.sub.superuser.Load()
+	switch strings.ToLower(arg) {
+	case "on":
+		on = true
+	case "off":
+		on = false
+	case "":
+	default:
+		m.status = "Usage: /superuser [on|off]"
+		return
+	}
+	m.sub.superuser.Store(on)
+	logEvent("superuser.toggled", "admin", m.me, "on", on, "admin_session_id", "ssh:"+m.me)
+	prefer := ""
+	if r := m.curRoom(); !on && r != nil && r.Role == "" {
+		prefer = "general"
+	}
+	m.loadRooms(prefer)
+	m.status = "Superuser mode off."
+	if on {
+		m.status = "Superuser mode on: reads of rooms you aren't in are logged."
+	}
+}
 
 // wait delivers the next batch of hub events to Update.
 func (m *tuiModel) wait() tea.Cmd {
@@ -235,6 +278,9 @@ func (m *tuiModel) refreshUser() bool {
 	o := mustRow("SELECT can_post, role FROM observers WHERE id = ? AND status = 'active'", m.observerID)
 	m.canPost = o != nil && o.Int("can_post") == 1
 	m.isAdmin = o != nil && o.Str("role") == "admin"
+	if !m.isAdmin && m.sub != nil {
+		m.sub.superuser.Store(false)
+	}
 	return o != nil
 }
 
@@ -289,9 +335,12 @@ func (m *tuiModel) openRoom(i int) {
 		return
 	}
 	delete(m.unread, r.Slug)
-	if m.observerID > 0 && r.Slug != m.lastRoom {
+	if m.observerID > 0 && r.Slug != m.lastRoom && r.Role != "" { // a superuser view isn't remembered
 		m.lastRoom = r.Slug
 		mustExec("UPDATE observers SET ssh_room = ? WHERE id = ?", r.Slug, m.observerID)
+	}
+	if !m.mayRead(r, "/messages") {
+		return
 	}
 	m.msgs, m.hasOlder = loadMessagePage(r.ID, math.MaxInt64)
 	active := activePrincipalNames()
@@ -320,7 +369,7 @@ func loadMessagePage(roomID, before int64) ([]tuiMessage, bool) {
 
 func (m *tuiModel) loadOlder() {
 	r := m.curRoom()
-	if r == nil || !m.hasOlder || len(m.msgs) == 0 {
+	if r == nil || !m.hasOlder || len(m.msgs) == 0 || !m.mayRead(r, "/messages") {
 		return
 	}
 	older, more := loadMessagePage(r.ID, m.msgs[0].ID)
@@ -334,7 +383,7 @@ func (m *tuiModel) loadOlder() {
 // receipt. ponytail: json_each over the readable rooms on every recount;
 // index mentions if the table gets big.
 func (m *tuiModel) recountBell() {
-	ids := readableRoomIds(m.principal())
+	ids := readableRoomIds(sshPrincipal(m.observerID)) // own rooms, superuser or not
 	if len(ids) == 0 {
 		m.bell = 0
 		return
@@ -349,7 +398,7 @@ func (m *tuiModel) recountBell() {
 // markAllMentionsRead clears the bell: every unread mention of me in the
 // rooms I can read gets a read receipt.
 func (m *tuiModel) markAllMentionsRead() {
-	ids := readableRoomIds(m.principal())
+	ids := readableRoomIds(sshPrincipal(m.observerID)) // no receipts in rooms they aren't in
 	if len(ids) == 0 {
 		return
 	}
@@ -659,7 +708,9 @@ func (m *tuiModel) shown() []tuiMessage {
 // what scrolls into view.
 func (m *tuiModel) markShown() {
 	r := m.curRoom()
-	if r == nil || m.admin.on { // nothing is read behind the admin view
+	// Nothing is read behind the admin view, and a superuser leaves no
+	// receipts in a room they aren't in.
+	if r == nil || m.admin.on || r.Role == "" {
 		return
 	}
 	ids := messagesToMark(m.shown(), m.me, m.readDone)
@@ -1129,6 +1180,7 @@ var tuiCommands = []struct{ name, args, help string }{
 	{"/read", "", "mark all your mentions read (also ^X)"},
 	{"/tz", "[Area/City]", "show or set your time zone"},
 	{"/bell", "[on|off]", "bell when you're mentioned"},
+	{"/superuser", "[on|off]", "admins: read every room and DM (logged), this session only"},
 	{"/delete", "[id …]", "admins: delete the selected message, or those ids"},
 	{"/admin", "[tab]", "admins: the settings (also /settings): people, rooms, stats, audit, files, install"},
 	{"/quit", "", "leave SideChat"},
@@ -1200,6 +1252,8 @@ func (m *tuiModel) command(line string) tea.Cmd {
 			return nil
 		}
 		m.status = map[bool]string{true: "The bell rings when you're mentioned.", false: "The bell is off."}[m.bellOn]
+	case "/superuser":
+		m.superuserCommand(arg)
 	case "/delete":
 		m.deleteCommand(arg)
 	case "/admin", "/settings":
@@ -1257,6 +1311,8 @@ func (m *tuiModel) readOnly() string {
 		return ""
 	case r.Archived:
 		return r.Label + " is archived (read-only)."
+	case r.Role == "":
+		return "Superuser view: you aren't in " + cleanText(r.Label) + " (read-only)."
 	}
 	return "You're a reader in " + r.Label + " (read-only)."
 }
@@ -1318,6 +1374,10 @@ func (m *tuiModel) View() tea.View {
 	leftW, rw, bodyH := m.dims()
 
 	title := "sidechat · " + cleanText(m.me)
+	superuser := m.sub != nil && m.sub.superuser.Load()
+	if superuser {
+		title = "sidechat · " + stBell.Render("SUPERUSER") + stTitle.Render(" · "+cleanText(m.me))
+	}
 	if r := m.curRoom(); r != nil {
 		title += " · " + cleanText(r.Label)
 		if r.Topic != "" {
@@ -1394,10 +1454,16 @@ func (m *tuiModel) View() tea.View {
 	}
 	var left []string
 	if leftW > 0 {
-		left = append(left, stDim.Render("ROOMS"))
+		head := stDim.Render("ROOMS")
+		if superuser {
+			head += " " + stBell.Render("(superuser)")
+		}
+		left = append(left, head)
 		for i, r := range m.rooms {
 			label := cleanText(r.Label)
-			if r.Access != "post" {
+			if r.Role == "" {
+				label += stBell.Render(" (su)")
+			} else if r.Access != "post" {
 				label += stDim.Render(" (ro)")
 			}
 			mark := "  "

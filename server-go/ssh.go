@@ -25,11 +25,11 @@ import (
 // A wish server in the same process: a User logs in with a public key linked
 // on /keys (the SSH username is ignored) and gets the chat as a terminal
 // screen (tui.go), fed by the same hub as /events. Same rules as the web
-// page, and admins get the admin page's tabs (tui_admin.go); superuser mode
-// stays web-only.
+// page, and admins get the admin page's tabs (tui_admin.go) and superuser
+// mode (/superuser).
 
-// sshPrincipal is the SSH User as the hub and room rules see them: never in
-// superuser mode, and nobody once the account is revoked.
+// sshPrincipal is the SSH User without superuser mode (sseClient.sshPrincipal
+// adds a session's), and nobody once the account is revoked.
 func sshPrincipal(observerID int64) Principal {
 	o := mustRow("SELECT username, role FROM observers WHERE id = ? AND status = 'active'", observerID)
 	if o == nil {

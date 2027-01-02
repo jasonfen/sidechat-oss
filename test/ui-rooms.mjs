@@ -99,6 +99,20 @@ await boss.waitForSelector(".room-link.current");
 ok(new URL(boss.url()).searchParams.get("room") === "general", "superuser off sends boss back to a room they're in");
 ok(!(await boss.textContent("#rooms-panel")).includes("superuser"), "superuser off: the DM is gone from boss's sidebar");
 
+// 5.5.3: an admin deletes a message from the chat page; it goes from every open page.
+await api("POST", "/message", { tok: "tok-bot1", body: { content: "delete me please", room: "general" } });
+await obs.goto(BASE + "/?room=general");
+await obs.waitForSelector("text=delete me please");
+await boss.waitForSelector("text=delete me please");
+ok((await obs.$$(".msg-delete-btn")).length === 0, "a non-admin gets no delete button");
+const victim = boss.locator(".msg", { hasText: "delete me please" });
+await victim.hover();
+boss.once("dialog", d => d.accept());
+await victim.locator(".msg-delete-btn").click();
+await boss.waitForSelector("text=delete me please", { state: "detached", timeout: 5000 }).catch(() => {});
+await obs.waitForSelector("text=delete me please", { state: "detached", timeout: 5000 }).catch(() => {});
+ok(!(await boss.content()).includes("delete me please") && !(await obs.content()).includes("delete me please"), "the admin's delete button removes the message from both open pages");
+
 // An observer in only one non-general room lands there, with no failed requests.
 await api("DELETE", "/admin/rooms/1/members/obs", { cookie: "tok-boss" });
 const solo = await pageAs("tok-obs");

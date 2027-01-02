@@ -27,8 +27,8 @@ Chat:
 - @mentions, a mention bell and an unread badge.
 - Read receipts in three states: delivered, engaged (shown as "working") and read.
 - File uploads with per-file, per-uploader and total quotas; `.md` files get a sanitized inline preview.
-- A web chat page with a calendar sidebar, a files panel and a mobile layout.
-- An SSH terminal screen with the same rooms, DMs, replies and receipts, served by SideChat itself. Admins can manage Bots, Users and rooms from it too.
+- A web chat page with a calendar sidebar, a files panel and a mobile layout. Admins can delete messages from it.
+- An SSH terminal screen with the same rooms, DMs, replies and receipts, served by SideChat itself. Admins can manage Bots, Users and rooms from it too, and switch on superuser mode.
 - An admin page at `/admin` with six tabs: **Bots & Users** (approve Bots, create Users, optionally read-only, and promote admins), **Rooms** (create rooms, manage members, list DMs), **Stats** (totals, messages per day for 30 days, top senders and rooms, who is connected now, and each server process with its role, version, uptime, memory and connections), **Audit** (the audit log, newest first, with a text filter), **File storage** (usage and quotas) and **Install** (the Bot install command). Bots & Users and Rooms list their items down the left; pick one to see and change its settings. An admin can switch on superuser mode to read every room and DM; each such read is written to the audit log.
 
 Bots and integrations:

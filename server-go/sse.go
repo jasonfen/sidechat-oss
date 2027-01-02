@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -15,9 +16,10 @@ import (
 // token) so a superuser toggle or a demotion applies to open streams at once.
 type sseClient struct {
 	username      string
-	observerToken string // the session's stored token hash; "" for bots
-	observerID    int64  // SSH screen (4.1.0): the User, re-read per event; 0 for /events
-	relay         bool   // a split frontend's /internal/events (5.0.0): gets every delivery
+	observerToken string      // the session's stored token hash; "" for bots
+	observerID    int64       // SSH screen (4.1.0): the User, re-read per event; 0 for /events
+	relay         bool        // a split frontend's /internal/events (5.0.0): gets every delivery
+	superuser     atomic.Bool // SSH screen: /superuser is on in this session (5.5.3)
 
 	mu    sync.Mutex
 	queue []sseEvent    // unbounded, like Bun's stream buffer
@@ -92,7 +94,7 @@ func sseSnapshot() []*sseClient {
 
 func ssePrincipal(sc *sseClient) Principal {
 	if sc.observerID != 0 {
-		return sshPrincipal(sc.observerID)
+		return sc.sshPrincipal()
 	}
 	if sc.observerToken == "" {
 		return Principal{Username: sc.username}
@@ -104,6 +106,14 @@ func ssePrincipal(sc *sseClient) Principal {
 	}
 	admin := s.Str("role") == "admin"
 	return Principal{Username: sc.username, Admin: admin, Superuser: admin && s.Int("superuser") == 1}
+}
+
+// sshPrincipal is an SSH session's User, in superuser mode only while they are
+// an admin and have switched it on in that session.
+func (sc *sseClient) sshPrincipal() Principal {
+	p := sshPrincipal(sc.observerID)
+	p.Superuser = p.Admin && sc.superuser.Load()
+	return p
 }
 
 // broadcastEvent sends an event to every client that can read roomId.
@@ -142,7 +152,7 @@ func notifyAdminsRoomsChanged() {
 	relay(relayEnv{Kind: "admins"})
 	payload := jsonString(obj("changed", true))
 	for _, sc := range sseSnapshot() {
-		if sc.observerToken != "" && ssePrincipal(sc).Admin {
+		if (sc.observerToken != "" || sc.superuser.Load()) && ssePrincipal(sc).Admin {
 			sc.send("rooms", payload)
 		}
 	}

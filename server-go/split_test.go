@@ -193,6 +193,17 @@ func TestSplitRoles(t *testing.T) {
 	waitFor("no audit line for the approval", func() bool {
 		return mustRow("SELECT 1 FROM audit_log WHERE event = 'client.approved' AND instr(data, 'ssh:alice') > 0") != nil
 	})
+
+	// Superuser mode on the frontend: live events relayed from the backend, and
+	// the read logged by the frontend itself.
+	mustExec("INSERT INTO rooms (id, slug, name, kind, created_by, created_at) VALUES (9, 'vault', 'Vault', 'room', 'boss', ?)", now)
+	key("q")
+	key("/superuser\r")
+	key("/join vault\r")
+	waitFor("the superuser read wasn't logged", func() bool {
+		return mustRow("SELECT 1 FROM audit_log WHERE event = 'superuser.read' AND instr(data, 'vault') > 0") != nil
+	})
+
 	cfg.Role, cfg.BackendURL, cfg.InternalToken = roleFrontend, fmt.Sprintf("http://127.0.0.1:%d", bPort), token
 	defer func() { cfg.Role = roleAll }()
 	if status, _ := backendCall(obj("op", "admin", "observer_id", bob, "method", "GET", "path", "/admin/data")); status != 403 {

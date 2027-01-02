@@ -89,6 +89,10 @@ func (m *tuiModel) openFiles() {
 		m.status = "You're not in any room yet."
 		return
 	}
+	if !m.mayRead(r, "/files-list") {
+		m.status = "You can't read " + cleanText(r.Label) + " any more."
+		return
+	}
 	m.files = tuiFiles{on: true}
 	for _, f := range mustRows(`SELECT f.id, f.filename, f.size, f.uploader, f.uploaded_at, f.mime_type FROM files f
 		JOIN messages msg ON msg.id = f.message_id WHERE msg.room_id = ? ORDER BY f.uploaded_at DESC LIMIT 200`, r.ID) {
@@ -234,6 +238,9 @@ func (m *tuiModel) filesBody(rw, bodyH int) []string {
 	r := m.curRoom()
 	out := []string{stTitle.Render("Files in " + cleanText(r.Label))}
 	hint := append([]string{""}, wrapIndent(stDim.Render("Send a file here from your computer: "+scpExample(r)+"  (/scp for more)"), rw-1)...)
+	if r.Role == "" { // a superuser view: they can't send here
+		hint = nil
+	}
 	if len(f.list) == 0 {
 		return append(append(out, stDim.Render("No files in this room yet.")), hint...)
 	}

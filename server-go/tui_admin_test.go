@@ -352,3 +352,106 @@ func TestAdminDelete(t *testing.T) {
 		t.Error("the deleted message is still on screen")
 	}
 }
+
+func TestSuperuser(t *testing.T) {
+	m := tuiForKeys(t)
+	mustExec("INSERT INTO rooms (id, slug, name, kind, created_by, created_at) VALUES (9, 'vault', 'Vault', 'room', 'boss', ?)", nowISO())
+	mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, room_id) VALUES (900, ?, 'bot1', 'vault talk @alice', '[\"alice\"]', 9)", nowISO())
+	run := func(line string) {
+		typeText(m, line)
+		press(m, tea.KeyEnter)
+	}
+	has := func() bool {
+		for _, r := range m.rooms {
+			if r.Slug == "vault" {
+				return true
+			}
+		}
+		return false
+	}
+	run("/superuser")
+	if has() || m.sub.superuser.Load() || !strings.Contains(m.status, "Only admins") {
+		t.Fatalf("non-admin: %q", m.status)
+	}
+
+	mustExec("UPDATE observers SET role = 'admin' WHERE id = 1")
+	m.refreshUser()
+	other := newTUI(1, "alice")
+	defer other.close()
+	run("/superuser")
+	if !has() || !strings.Contains(m.status, "Superuser mode on") || !strings.Contains(screen(m), "SUPERUSER") {
+		t.Fatalf("on: %q\n%s", m.status, screen(m))
+	}
+	if other.principal().Superuser {
+		t.Error("superuser mode leaked to another session")
+	}
+	if !auditHas("superuser.toggled", `"on":true`) || auditHas("superuser.read", `"room":"vault"`) {
+		t.Error("toggle not logged, or a read logged before any")
+	}
+	run("/join vault")
+	if !strings.Contains(screen(m), "vault talk") || !auditHas("superuser.read", `"room":"vault","path":"/messages"`) {
+		t.Fatalf("reading vault: %q\n%s", m.status, screen(m))
+	}
+	run("/files")
+	press(m, tea.KeyEscape)
+	if !auditHas("superuser.read", `"path":"/files-list"`) {
+		t.Error("the files list wasn't logged")
+	}
+	press(m, tea.KeyUp)
+	m.markAllMentionsRead()
+	if mustRow("SELECT 1 FROM message_receipts WHERE message_id = 900") != nil {
+		t.Error("a superuser left a receipt in a room they aren't in")
+	}
+	if mustRow("SELECT ssh_room FROM observers WHERE id = 1").Str("ssh_room") == "vault" {
+		t.Error("the superuser view was remembered")
+	}
+	// Live messages from that room reach this session, not the other.
+	broadcastEvent("message", obj("id", 901, "content", "x", "room", "vault"), 9)
+	if got := m.sub.take(); len(got) == 0 {
+		t.Error("no live events in superuser mode")
+	}
+	if got := other.sub.take(); len(got) != 0 {
+		t.Errorf("the other session got %v", got)
+	}
+	run("/superuser")
+	if has() || m.curRoom().Slug != "general" || strings.Contains(screen(m), "vault talk") {
+		t.Fatalf("off: room %s\n%s", m.curRoom().Slug, screen(m))
+	}
+	run("/superuser on")
+	mustExec("UPDATE observers SET role = 'observer' WHERE id = 1")
+	m.Update(hubMsg{{event: "rooms", data: "{}"}})
+	if has() || m.sub.superuser.Load() {
+		t.Error("a demoted admin keeps superuser mode")
+	}
+}
+
+// The chat page's delete button calls DELETE /admin/messages with its session.
+func TestWebDeleteGate(t *testing.T) {
+	roomsTestDB(t)
+	mustExec("UPDATE observers SET role = 'admin' WHERE id = 1")
+	mustExec("INSERT INTO messages (id, timestamp, sender, content, mentions, room_id) VALUES (5, ?, 'bot1', 'x', '[]', 1)", nowISO())
+	mustExec("INSERT INTO observer_sessions (token, observer_id, created_at, expires_at) VALUES (?, 1, ?, '2099-01-01T00:00:00Z'), (?, 2, ?, '2099-01-01T00:00:00Z')",
+		tokenHash("admin"), nowISO(), tokenHash("plain"), nowISO())
+	h := newHandler()
+	del := func(token string, header ...string) int {
+		r := httptest.NewRequest("DELETE", "/admin/messages", strings.NewReader(`{"ids":[5]}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Cookie", "observer_session="+token)
+		if len(header) > 0 {
+			r.Header.Set("Sec-Fetch-Site", header[0])
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	there := func() bool { return mustRow("SELECT 1 FROM messages WHERE id = 5") != nil }
+	if code := del("plain"); code != 403 || !there() {
+		t.Fatalf("non-admin: %d, there=%v", code, there())
+	}
+	if code := del("admin", "cross-site"); code != 403 || !there() {
+		t.Fatalf("cross-site: %d", code)
+	}
+	if code := del("admin", "same-origin"); code != 200 || there() {
+		t.Fatalf("admin: %d, there=%v", code, there())
+	}
+}
