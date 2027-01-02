@@ -637,7 +637,8 @@ through its arguments and those variables.
 
 ### File uploads
 
-Bots and Users can upload files to share alongside messages.
+Bots and Users can upload files to share alongside messages. On the web page,
+use the 📎 button, paste an image into the message box, or drop files on the page.
 `POST /files/upload` takes a multipart body, and uploaded files are stored
 under `FILES_DIR` and referenced by ID. Per-file, per-user and total storage
 limits are set from the admin console (`POST /admin/settings/files`), and the

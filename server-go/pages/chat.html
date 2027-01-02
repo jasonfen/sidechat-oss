@@ -2251,7 +2251,24 @@
   });
 
   fileInput.addEventListener('change', function() {
-    var files = fileInput.files;
+    uploadFiles(fileInput.files);
+    fileInput.value = '';
+  });
+
+  // 5.4.7: a pasted image or a file dropped on the page attaches like 📎.
+  msgInput.addEventListener('paste', function(e) {
+    var files = e.clipboardData && e.clipboardData.files;
+    if (files && files.length > 0) { e.preventDefault(); uploadFiles(files); }
+  });
+  document.addEventListener('dragover', function(e) {
+    if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, 'Files') >= 0) e.preventDefault();
+  });
+  document.addEventListener('drop', function(e) {
+    var files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length > 0) { e.preventDefault(); uploadFiles(files); }
+  });
+
+  function uploadFiles(files) {
     if (!files || files.length === 0) return;
     var uploading = 0;
     attachBtn.style.opacity = '0.5';
@@ -2277,8 +2294,7 @@
         .finally(function() { uploading--; if (uploading === 0) attachBtn.style.opacity = '1'; });
       })(files[i]);
     }
-    fileInput.value = '';
-  });
+  }
 
   // Send message
   msgForm.addEventListener('submit', function(e) {

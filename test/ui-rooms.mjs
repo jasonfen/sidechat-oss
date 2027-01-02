@@ -123,6 +123,20 @@ ok(await obs.$eval("#md-overlay .img-preview-full", i => i.complete && i.natural
 await obs.keyboard.press("Escape");
 ok(await obs.isHidden("#md-overlay"), "Escape closes the image preview");
 
+// 5.4.7: pasting an image into the message box, or dropping a file on the
+// page, uploads it and shows it as a pending attachment.
+await obs.evaluate((b64) => {
+  const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+  const dt = new DataTransfer(); dt.items.add(new File([bytes], "pasted.png", { type: "image/png" }));
+  document.getElementById("msg-input").dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  const dt2 = new DataTransfer(); dt2.items.add(new File(["hello"], "dropped.txt", { type: "text/plain" }));
+  document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: dt2, bubbles: true, cancelable: true }));
+}, png.toString("base64"));
+await obs.waitForFunction(() => { const t = document.getElementById("pending-files").textContent; return t.includes("pasted.png") && t.includes("dropped.txt"); }, null, { timeout: 8000 }).catch(() => {});
+const pendNow = await obs.textContent("#pending-files");
+ok(pendNow.includes("pasted.png"), "a pasted image becomes a pending attachment");
+ok(pendNow.includes("dropped.txt"), "a dropped file becomes a pending attachment");
+
 // Left column order: Rooms (top row, with the collapse button), DMs, Calendar heading, month grid, Files.
 const order = await boss.$$eval("#sidebar > *", els => els.map(e => e.id));
 ok(JSON.stringify(order) === JSON.stringify(["sidebar-header", "rooms-panel", "cal-label", "calendar", "files-panel"]) && (await boss.textContent("#sidebar-label")) === "Rooms", "left column reads Rooms, DMs, Calendar, month grid, Files " + order.join(","));
