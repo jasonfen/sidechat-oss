@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -325,10 +324,6 @@ func backendUpload(observerID int64, room, name string, data []byte) (int, Row) 
 		return 503, obj("error", "SideChat is restarting; try again in a few seconds.")
 	}
 	defer resp.Body.Close()
-	var out Row
-	json.NewDecoder(resp.Body).Decode(&out)
-	if out == nil {
-		out = obj("error", fmt.Sprintf("The server answered %d.", resp.StatusCode))
-	}
-	return resp.StatusCode, out
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, rowFromJSON(resp.StatusCode, b)
 }

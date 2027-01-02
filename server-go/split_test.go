@@ -225,3 +225,18 @@ func TestCanonicalSkipsInternal(t *testing.T) {
 		}
 	}
 }
+
+// backendCall must read the backend's JSON answer (a Row has no exported
+// fields for encoding/json to fill).
+func TestBackendCallDecodes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, obj("slug", "dm:a:b"))
+	}))
+	defer srv.Close()
+	old := cfg
+	t.Cleanup(func() { cfg = old })
+	cfg.Role, cfg.BackendURL, cfg.InternalToken = roleFrontend, srv.URL, strings.Repeat("x", 32)
+	if slug, why := openDMAs(Principal{}, 1, "bob"); slug != "dm:a:b" {
+		t.Fatalf("openDMAs = %q, %q", slug, why)
+	}
+}

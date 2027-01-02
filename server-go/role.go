@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -176,22 +177,37 @@ func num(v any) float64 { f, _ := v.(float64); return f }
 
 var backendHTTP = &http.Client{Timeout: 10 * time.Second}
 
-func backendCall(in Row) (int, Row) {
+// backendRaw posts in to the backend's /internal/call: the status and body.
+func backendRaw(in Row) (int, []byte) {
 	b, _ := json.Marshal(in)
 	req, _ := http.NewRequest("POST", strings.TrimRight(cfg.BackendURL, "/")+"/internal/call", bytes.NewReader(b))
 	req.Header.Set("Authorization", "Bearer "+cfg.InternalToken)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := backendHTTP.Do(req)
 	if err != nil {
-		return 503, obj("error", "SideChat is restarting; try again in a few seconds.")
+		return 503, []byte(`{"error":"SideChat is restarting; try again in a few seconds."}`)
 	}
 	defer resp.Body.Close()
-	var out Row
-	json.NewDecoder(resp.Body).Decode(&out)
-	if out == nil {
-		out = obj("error", fmt.Sprintf("The server answered %d.", resp.StatusCode))
-	}
+	out, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, out
+}
+
+// rowFromJSON is a JSON object as a Row (which encoding/json can't fill itself).
+func rowFromJSON(status int, b []byte) Row {
+	var m map[string]any
+	if json.Unmarshal(b, &m) != nil || m == nil {
+		return obj("error", fmt.Sprintf("The server answered %d.", status))
+	}
+	out := obj()
+	for k, v := range m {
+		out.Set(k, v)
+	}
+	return out
+}
+
+func backendCall(in Row) (int, Row) {
+	status, b := backendRaw(in)
+	return status, rowFromJSON(status, b)
 }
 
 func postAs(p Principal, observerID int64, body map[string]any) (int, Row) {
