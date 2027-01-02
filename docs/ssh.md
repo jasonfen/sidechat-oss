@@ -191,7 +191,7 @@ aren't a member of are marked `(su)`. It is off when a session starts and is
 never saved. Each time you open or scroll back in a room you aren't in, or list
 its files, a `superuser.read` line goes to the audit log, and so does each
 switch (`superuser.toggled`). Reading this way marks nothing read and leaves no
-receipts in those rooms.
+receipts in those rooms, on the SSH screen and on the web page alike.
 
 ## Ports and proxies
 

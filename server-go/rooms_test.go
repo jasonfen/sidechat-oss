@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"net/http/httptest"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -124,5 +126,28 @@ func TestSystemNoticeRooms(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "general,ops,dm:alice:bot1" {
 		t.Fatalf("notice went to %v", got)
+	}
+}
+
+func TestSuperuserReadNoReceipt(t *testing.T) {
+	roomsTestDB(t)
+	now := nowISO()
+	mustExec("UPDATE observers SET role = 'admin' WHERE username = 'alice'")
+	mustExec("INSERT INTO rooms (id, slug, name, kind, created_by, created_at) VALUES (4, 'quiet', 'Quiet', 'room', 'boss', ?)", now)
+	mustExec("INSERT INTO messages (id, sender, content, timestamp, room_id) VALUES (900, 'bot1', 'in ops', ?, 2), (901, 'bot1', 'in quiet', ?, 4)", now, now)
+	o := mustRow("SELECT *, 1 AS superuser FROM observers WHERE username = 'alice'") // superuser lives on the web session row
+	for _, c := range []struct {
+		id   string
+		want bool
+	}{{"900", true}, {"901", false}} {
+		r := httptest.NewRequest("POST", "/messages/"+c.id+"/read", nil)
+		r.SetPathValue("id", c.id)
+		r = r.WithContext(context.WithValue(r.Context(), ctxKey{}, &reqState{observer: o, sender: "alice"}))
+		w := httptest.NewRecorder()
+		handleMarkRead(w, r)
+		got := mustRow("SELECT 1 FROM message_receipts WHERE message_id = ? AND username = 'alice'", c.id) != nil
+		if w.Code != 200 || got != c.want {
+			t.Errorf("message %s: status %d, receipt %v, want receipt %v", c.id, w.Code, got, c.want)
+		}
 	}
 }

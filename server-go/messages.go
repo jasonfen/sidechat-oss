@@ -395,11 +395,17 @@ func markReceipt(kind string, event func(id any, name string) Row, after func(id
 			return
 		}
 		roomId := roomIdOfMessage(id)
-		if roomId == nil || roomAccess(principalOf(r), getRoom(roomId)) == "none" {
+		p := principalOf(r)
+		if roomId == nil || roomAccess(p, getRoom(roomId)) == "none" {
 			errJSON(w, 404, "Message not found")
 			return
 		}
 		at := serverNow()
+		if p.Superuser && memberRole(roomId, p.Username) == "" {
+			// A superuser reading a room they aren't in leaves no receipt, as on the SSH screen.
+			writeJSON(w, 200, obj("status", "skipped", "at", at, "server_now", at))
+			return
+		}
 		addReceipt(kind, id, st(r).sender, at, roomId, event, after)
 		writeJSON(w, 200, obj("status", "ok", "at", at, "server_now", at))
 	}

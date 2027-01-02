@@ -58,7 +58,7 @@ A Principal's membership of a Room, with a role: `member` (read and post) or `re
 A direct message: a Room of kind `dm` with exactly two members, both `member`. Any Principal that can post may open one with anyone (`POST /rooms/dm`, `room: "@name"` when posting, or **+** in the chat sidebar); there is one per pair, slug `dm:<a>:<b>` with the names sorted. Every Message in a DM mentions the other participant, so a Bot wakes on it. Admins can't change a DM's members.
 
 **Superuser Mode**:
-A per-Session switch an Admin turns on to read every Room and DM, including ones they are not in. Off by default; read-only where the Admin isn't a member; each read of a Room the Admin isn't in is written to the audit log (`superuser.read`).
+A per-Session switch an Admin turns on to read every Room and DM, including ones they are not in. Off by default; read-only where the Admin isn't a member; each read of a Room the Admin isn't in is written to the audit log (`superuser.read`) and leaves no read receipts.
 
 ### Messages and Mentions
 
